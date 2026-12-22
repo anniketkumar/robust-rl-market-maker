@@ -7,8 +7,9 @@ possible policy, then trained to survive an opponent that wants it to lose money
 domain randomisation, and what does it cost in normal conditions?
 
 **So far:** a PPO agent that starts from nothing and learns to score within 0.4% of the best possible
-policy, that learns to trade on a price signal when there is one, and that partly works out a hidden signal
-from past prices and trades. The robustness experiments come next.
+policy, learns to trade on a price signal when there is one, and partly works out a hidden signal from past
+prices and trades. When something pushes the price against it, training against an opponent brings it close
+to the best possible defence, while training on random conditions does not help.
 
 ## The market
 
@@ -132,6 +133,58 @@ The columns are the signal strengths from the section above. PPO rows are the me
 - **Trades are clues too.** A filter that used prices alone, and ignored what its own trades revealed,
   scored below the agent with no memory at strength 5.
 
+## Training against an opponent
+
+Now something else moves the price. At every step an extra drift is added, up to a fixed limit, and the
+agent is not told. The question is who should choose that drift during training:
+
+- **Random per episode:** one random drift for the whole episode. This is the usual domain randomisation.
+- **Random persistent:** a new random drift every 20 steps.
+- **Opponent:** a second network, trained at the same time, that sees the agent's inventory and earns
+  whatever the agent loses.
+
+Every agent is then scored against the worst possible attack, which can be worked out exactly: always
+push against the inventory. The agents below trained with a limit of 10.
+
+| | No attack | Attack of 5 | 10 | 20 | Worst 5% at 10 |
+|---|---|---|---|---|---|
+| Avellaneda–Stoikov | 56.8 | 52.0 | 47.1 | 37.5 | 33.6 |
+| GLFT | 58.5 | 49.8 | 41.2 | 23.9 | 22.2 |
+| PPO, normal training | 59.0 ± 0.1 | 50.9 ± 0.1 | 42.9 ± 0.3 | 26.9 ± 0.6 | 23.6 ± 0.8 |
+| PPO, random per episode | 58.9 ± 0.1 | 50.8 ± 0.4 | 42.7 ± 0.8 | 26.4 ± 1.6 | 22.7 ± 1.6 |
+| PPO, random persistent | 58.9 ± 0.1 | 50.9 ± 0.7 | 42.9 ± 1.4 | 26.8 ± 2.8 | 23.3 ± 2.9 |
+| **PPO, trained against an opponent** | 56.5 ± 0.2 | 52.8 ± 0.1 | 49.0 ± 0.1 | 41.6 ± 0.2 | 36.4 ± 0.2 |
+| Best defence against 10 | 56.1 | 52.7 | 49.2 | 42.4 | 36.8 |
+
+PPO rows are the mean of 5 seeds with a 95% confidence interval. The last column is the mean profit in
+the worst 5% of episodes under an attack of 10. The hidden price signal is switched off here.
+
+![Worst-case score as attacks get stronger](docs/figures/worst_case.png)
+
+*The lines for normal, per-episode and persistent training lie on top of each other. Bands run from the
+worst seed to the best.*
+
+- **Training against an opponent works.** Under an attack of 10 it adds about 6 points over normal
+  training, and lands within 0.3 of the best possible defence.
+- **Random conditions did not help.** These agents score the same as with normal training, at every limit
+  tried. A random drift is as likely to help as to hurt, so on average it gives an agent without memory
+  almost no reason to hold less inventory.
+- **Safety has a price.** The opponent-trained agent gives up about 2.5 points when nobody attacks. It is
+  the better choice only if attacks stronger than about 3 are expected.
+
+A stronger opponent in training buys more protection and costs more in calm markets:
+
+| Opponent's limit in training | No attack | Attack of 5 | 10 | 20 | Worst 5% at 10 |
+|---|---|---|---|---|---|
+| 5 | 57.9 ± 0.1 | 53.0 ± 0.0 | 48.0 ± 0.2 | 38.2 ± 0.4 | 34.3 ± 0.3 |
+| 10 | 56.5 ± 0.2 | 52.8 ± 0.1 | 49.0 ± 0.1 | 41.6 ± 0.2 | 36.4 ± 0.2 |
+| 20 | 54.2 ± 0.3 | 51.5 ± 0.2 | 48.7 ± 0.1 | 43.3 ± 0.1 | 36.7 ± 0.1 |
+
+**What this does not show.** The attack only moves the price, and the opponent sees the inventory, which a
+real one would not. The agents have no memory, so they cannot notice a lasting drift and react to it.
+Random conditions may do better for agents that can. Every run is in
+[results/robust.csv](results/robust.csv).
+
 ## How the optimum is found
 
 In this market only the inventory and the time left matter, so the best quotes can be found by
@@ -139,7 +192,8 @@ working backwards from the last step ([solver/optimal.py](src/robust_mm/solver/o
 gives an exact yardstick for a learned agent. The tests check it against a search over every pair of
 quotes, and against simulation. With a signal the same method runs on a grid of signal values
 ([solver/signal.py](src/robust_mm/solver/signal.py)), so that reference is very close to the best but not
-exact.
+exact. The best defence against an attack comes from the same method, with the worst drift taken off at
+every step ([solver/worst_case.py](src/robust_mm/solver/worst_case.py)).
 
 ## Run it
 
@@ -150,6 +204,7 @@ make baselines    # rebuilds the baseline table and its two figures
 make ppo          # trains five agents, about five minutes on four cores
 make signal       # trains forty agents, about thirty minutes on four cores
 make memory       # trains thirty agents, about an hour on four cores (run make signal first)
+make robust       # trains fifty agents, about fifty minutes on four cores
 ```
 
 ## References
@@ -158,3 +213,5 @@ make memory       # trains thirty agents, about an hour on four cores (run make 
 - Guéant, Lehalle and Fernandez-Tapia (2013), *Dealing with the inventory risk*
 - Schulman et al. (2017), *Proximal Policy Optimization Algorithms*
 - Cho et al. (2014), *Learning Phrase Representations using RNN Encoder-Decoder*, for the GRU
+- Pinto et al. (2017), *Robust Adversarial Reinforcement Learning*
+- Spooner and Savani (2020), *Robust Market Making via Adversarial Reinforcement Learning*
