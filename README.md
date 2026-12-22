@@ -6,8 +6,8 @@ possible policy, then trained to survive an opponent that wants it to lose money
 **Research question:** when does adversarial training make a market-making agent more robust than
 domain randomisation, and what does it cost in normal conditions?
 
-**So far:** two simulators that agree with each other, three closed-form strategies, and the exact
-optimum. The learning agents come next.
+**So far:** a PPO agent that starts from nothing and learns to score within 0.3% of the best possible
+policy, across five random seeds. The robustness experiments come next.
 
 ## The market
 
@@ -46,6 +46,29 @@ is close to optimal.
 *Shift at the start of an episode. The Avellaneda–Stoikov line bends because quotes are not allowed
 to cross the mid-price.*
 
+## The agent finds the optimum
+
+PPO sees only its inventory and the time left. It is never shown the formulas or the optimal quotes.
+Each trained agent is scored exactly, without simulation noise.
+
+| | Exact score | Gap to optimal |
+|---|---|---|
+| Avellaneda–Stoikov | 56.76 | 2.35 |
+| GLFT | 58.47 | 0.64 |
+| **PPO, mean of 5 seeds** | **58.99** | **0.12 ± 0.04** |
+| Optimal | 59.11 | 0 |
+
+The ± is a 95% confidence interval across seeds. The worst seed has a gap of 0.17, so every seed beats
+both formulas. Settings were chosen on a separate seed that is not in the table. Every seed is in
+[results/ppo.csv](results/ppo.csv).
+
+![Quotes learned by each agent](docs/figures/ppo_quotes.png)
+
+*How far below the mid-price each strategy bids at the start of an episode. All five agents land close
+to the optimal line, not the Avellaneda–Stoikov one.*
+
+This is the check that the learning code works, and the later experiments depend on it.
+
 ## How the optimum is found
 
 In this market only the inventory and the time left matter, so the best quotes can be found by
@@ -58,10 +81,12 @@ quotes, and against both simulators.
 ```
 uv sync
 uv run pytest
-make baselines    # rebuilds the table and both figures
+make baselines    # rebuilds the baseline table and its two figures
+make ppo          # trains five agents, about five minutes on four cores
 ```
 
 ## References
 
 - Avellaneda and Stoikov (2008), *High-frequency trading in a limit order book*
 - Guéant, Lehalle and Fernandez-Tapia (2013), *Dealing with the inventory risk*
+- Schulman et al. (2017), *Proximal Policy Optimization Algorithms*
