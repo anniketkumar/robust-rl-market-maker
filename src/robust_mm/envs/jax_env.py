@@ -81,16 +81,25 @@ def fill_probability(distance: jax.Array, p: MarketParams, pressure: jax.Array) 
 
 
 def apply_shock(
-    state: State, action: jax.Array, shock: Shock, p: MarketParams
+    state: State,
+    action: jax.Array,
+    shock: Shock,
+    p: MarketParams,
+    push: jax.Array | float = 0.0,
 ) -> tuple[State, jax.Array, jax.Array, Info]:
-    """Advance one step. `action` holds the bid and ask distances from the mid-price."""
+    """Advance one step.
+
+    `action` holds the bid and ask distances from the mid-price. `push` is an extra price drift,
+    from random conditions or from an opponent.
+    """
     bid_distance, ask_distance = action
     q = state.inventory
     bid_filled = (shock.bid < fill_probability(bid_distance, p, -state.signal)) & (q < p.q_max)
     ask_filled = (shock.ask < fill_probability(ask_distance, p, state.signal)) & (q > -p.q_max)
     trade = ask_filled.astype(int) - bid_filled.astype(int)
     q = q - trade
-    move = p.signal_drift * state.signal * p.dt + p.sigma * jnp.sqrt(p.dt) * shock.price
+    drift = p.signal_drift * state.signal + push
+    move = drift * p.dt + p.sigma * jnp.sqrt(p.dt) * shock.price
     memory = p.signal_memory
     signal = memory * state.signal + jnp.sqrt(1 - memory**2) * shock.signal
 
@@ -109,7 +118,11 @@ def apply_shock(
 
 
 def step(
-    key: jax.Array, state: State, action: jax.Array, p: MarketParams
+    key: jax.Array,
+    state: State,
+    action: jax.Array,
+    p: MarketParams,
+    push: jax.Array | float = 0.0,
 ) -> tuple[State, jax.Array, jax.Array, Info]:
     """Advance one step with fresh randomness."""
-    return apply_shock(state, action, draw_shock(key), p)
+    return apply_shock(state, action, draw_shock(key), p, push)

@@ -37,6 +37,11 @@ class View(NamedTuple):
 # earlier views, but must start afresh at step 0.
 Policy = Callable[[View], tuple[np.ndarray, np.ndarray]]
 
+# Returns an extra price drift for every episode, chosen before the fills are known. This is how
+# random conditions and opponents act on the market. They see the inventory, which a real
+# opponent would not, so they are a worst case.
+Push = Callable[[View], np.ndarray]
+
 
 @dataclass(frozen=True)
 class Shocks:
@@ -96,7 +101,7 @@ def fill_probability(
     return 1.0 - np.exp(-p.A * flow * np.exp(-p.k * distance) * p.dt)
 
 
-def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
+def simulate(policy: Policy, p: MarketParams, shocks: Shocks, push: Push | None = None) -> Episodes:
     """Run one episode for each column of `shocks`.
 
     Using the same shocks for two policies makes their comparison much less noisy.
@@ -118,7 +123,9 @@ def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
     last_move, last_trade = np.zeros(n_episodes), np.zeros(n_episodes, dtype=int)
     for i in range(n_steps):
         q = inventory[i]
-        bid_distance[i], ask_distance[i] = policy(View(i, q, signal[i], last_move, last_trade))
+        view = View(i, q, signal[i], last_move, last_trade)
+        bid_distance[i], ask_distance[i] = policy(view)
+        extra_drift = 0.0 if push is None else push(view)
         bid_filled[i] = (shocks.bid[i] < fill_probability(bid_distance[i], p, -signal[i])) & (
             q < p.q_max
         )
@@ -127,7 +134,7 @@ def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
         )
         last_trade = ask_filled[i].astype(int) - bid_filled[i].astype(int)
         inventory[i + 1] = q - last_trade
-        drift = p.signal_drift * signal[i] * p.dt
+        drift = (p.signal_drift * signal[i] + extra_drift) * p.dt
         last_move = drift + p.sigma * np.sqrt(p.dt) * shocks.price[i]
         mid[i + 1] = mid[i] + last_move
         signal[i + 1] = memory * signal[i] + np.sqrt(1 - memory**2) * shocks.signal[i + 1]
