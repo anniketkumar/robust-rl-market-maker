@@ -1,0 +1,29 @@
+"""Settings of the simulated market, shared by every simulator and solver."""
+
+from typing import NamedTuple
+
+
+class MarketParams(NamedTuple):
+    """One market. The defaults are the setting studied by Avellaneda and Stoikov (2008)."""
+
+    sigma: float = 2.0  # price volatility per unit of time
+    A: float = 140.0  # order arrival rate for a quote placed at the mid-price
+    k: float = 1.5  # how quickly that rate falls as the quote moves away
+    dt: float = 0.005  # length of one step
+    n_steps: int = 200  # steps in an episode
+    q_max: int = 50  # largest inventory allowed, long or short
+    phi: float = 0.2  # running inventory penalty
+    s0: float = 100.0  # starting mid-price
+
+    @property
+    def horizon(self) -> float:
+        return self.n_steps * self.dt
+
+
+def penalty_from_risk_aversion(gamma: float, sigma: float) -> float:
+    """Inventory penalty that matches exponential utility with risk aversion `gamma`.
+
+    Holding q units for a time dt adds variance q^2 sigma^2 dt, which costs an
+    exponential-utility trader gamma / 2 times that variance.
+    """
+    return gamma * sigma**2 / 2
