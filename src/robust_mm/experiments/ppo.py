@@ -17,7 +17,7 @@ matplotlib.use("Agg")
 import numpy as np
 
 from robust_mm.baselines.quotes import avellaneda_stoikov
-from robust_mm.envs.numpy_env import draw_shocks, simulate
+from robust_mm.envs.numpy_env import View, draw_shocks, simulate
 from robust_mm.eval.metrics import summarise
 from robust_mm.eval.plots import plot_learned_quotes
 from robust_mm.params import MarketParams
@@ -56,8 +56,9 @@ def main() -> None:
     rows = []
     for seed, (bid, ask) in enumerate(tables):
 
-        def policy(step, q, signal, bid=bid, ask=ask):
-            return bid[step, q + p.q_max], ask[step, q + p.q_max]
+        def policy(view, bid=bid, ask=ask):
+            column = view.inventory + p.q_max
+            return bid[view.step, column], ask[view.step, column]
 
         exact = expected_score(bid, ask, p)
         summary = summarise(simulate(policy, p, shocks))
@@ -78,7 +79,7 @@ def main() -> None:
 
     q = np.arange(-5, 6)
     learned = np.stack([bid[0, q + p.q_max] for bid, _ in tables])
-    as_bid, _ = avellaneda_stoikov(0.1, p)(0, q, np.zeros(len(q)))
+    as_bid, _ = avellaneda_stoikov(0.1, p)(View(0, q))
     fig = plot_learned_quotes(learned, solution.bid_distance[0, q + p.q_max], as_bid, q)
     fig.savefig(figures / "ppo_quotes.png", dpi=160)
 

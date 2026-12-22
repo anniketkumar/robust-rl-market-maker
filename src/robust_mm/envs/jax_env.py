@@ -17,6 +17,8 @@ class State(NamedTuple):
     mid: jax.Array
     inventory: jax.Array
     signal: jax.Array
+    last_move: jax.Array  # how far the mid-price moved in the previous step
+    last_trade: jax.Array  # what customers did: 1 bought, -1 sold, 0 neither or both
 
 
 class Shock(NamedTuple):
@@ -44,12 +46,22 @@ def reset(key: jax.Array, p: MarketParams) -> State:
         mid=jnp.array(p.s0, float),
         inventory=jnp.array(0),
         signal=jax.random.normal(key),
+        last_move=jnp.array(0.0),
+        last_trade=jnp.array(0),
     )
 
 
 def observe(state: State, p: MarketParams) -> jax.Array:
-    """Inventory, time left and the signal."""
-    return jnp.array([state.inventory / p.q_max, 1 - state.step / p.n_steps, state.signal])
+    """Inventory, time left, the signal, and what happened in the previous step."""
+    return jnp.array(
+        [
+            state.inventory / p.q_max,
+            1 - state.step / p.n_steps,
+            state.signal,
+            state.last_move / (p.sigma * jnp.sqrt(p.dt)),
+            state.last_trade,
+        ]
+    )
 
 
 def draw_shock(key: jax.Array) -> Shock:
@@ -76,7 +88,8 @@ def apply_shock(
     q = state.inventory
     bid_filled = (shock.bid < fill_probability(bid_distance, p, -state.signal)) & (q < p.q_max)
     ask_filled = (shock.ask < fill_probability(ask_distance, p, state.signal)) & (q > -p.q_max)
-    q = q + bid_filled.astype(int) - ask_filled.astype(int)
+    trade = ask_filled.astype(int) - bid_filled.astype(int)
+    q = q - trade
     move = p.signal_drift * state.signal * p.dt + p.sigma * jnp.sqrt(p.dt) * shock.price
     memory = p.signal_memory
     signal = memory * state.signal + jnp.sqrt(1 - memory**2) * shock.signal
@@ -91,7 +104,7 @@ def apply_shock(
         ask_filled=ask_filled,
     )
     reward = info.spread_capture + info.inventory_pnl - info.penalty
-    new_state = State(state.step + 1, state.mid + move, q, signal)
+    new_state = State(state.step + 1, state.mid + move, q, signal, move, trade)
     return new_state, reward, new_state.step >= p.n_steps, info
 
 

@@ -6,7 +6,7 @@ from robust_mm.params import MarketParams
 
 
 def constant_quotes(distance):
-    return lambda step, q, signal: (np.full(q.shape, distance), np.full(q.shape, distance))
+    return lambda view: (np.full(view.inventory.shape, distance),) * 2
 
 
 def test_two_steps_match_a_hand_calculation():

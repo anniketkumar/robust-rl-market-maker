@@ -13,7 +13,7 @@ matplotlib.use("Agg")
 import numpy as np
 
 from robust_mm.baselines.quotes import avellaneda_stoikov, glft, symmetric
-from robust_mm.envs.numpy_env import draw_shocks, simulate
+from robust_mm.envs.numpy_env import View, draw_shocks, simulate
 from robust_mm.eval.metrics import summarise
 from robust_mm.eval.plots import plot_episode, plot_skew
 from robust_mm.params import MarketParams
@@ -56,11 +56,7 @@ def main() -> None:
     plot_episode(simulate(solution.policy(), p, one), p).savefig(figures / "episode.png", dpi=160)
 
     q = np.arange(-5, 6)
-    start = {
-        name: policy(0, q, np.zeros(len(q)))
-        for name, policy in policies.items()
-        if name != "Symmetric"
-    }
+    start = {name: policy(View(0, q)) for name, policy in policies.items() if name != "Symmetric"}
     plot_skew(start, q).savefig(figures / "skew.png", dpi=160)
 
 

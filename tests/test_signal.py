@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from robust_mm.baselines.quotes import avellaneda_stoikov
-from robust_mm.envs.numpy_env import draw_shocks, simulate
+from robust_mm.envs.numpy_env import View, draw_shocks, simulate
 from robust_mm.eval.markouts import markouts
 from robust_mm.params import MarketParams
 from robust_mm.solver.evaluate import expected_score
@@ -27,8 +27,8 @@ def test_signal_keeps_its_mean_variance_and_memory(shocks):
 
 
 def test_informed_traders_do_not_change_the_average_number_of_orders(shocks):
-    def fixed(step, q, signal):
-        return np.full(q.shape, 2.0), np.full(q.shape, 2.0)
+    def fixed(view):
+        return (np.full(view.inventory.shape, 2.0),) * 2
 
     # Far from the mid, where fill probabilities are small and proportional to the order flow.
     with_signal = simulate(fixed, MARKET, shocks).bid_filled.mean()
@@ -49,7 +49,7 @@ def test_signal_solver_matches_the_exact_one_when_the_signal_is_useless(shocks):
     grid = np.linspace(0, 6, 121)
     policy = solve_with_signal(PLAIN, n_signals=5, grid=grid)
     q = np.arange(-PLAIN.q_max, PLAIN.q_max + 1)
-    rows = [policy(i, q, np.full(len(q), 0.3)) for i in range(PLAIN.n_steps)]
+    rows = [policy(View(i, q, np.full(len(q), 0.3))) for i in range(PLAIN.n_steps)]
     bid, ask = (np.stack(side) for side in zip(*rows, strict=True))
     assert expected_score(bid, ask, PLAIN) == pytest.approx(solve(PLAIN, grid).score, abs=1e-6)
 

@@ -122,3 +122,24 @@ def plot_markouts(horizons: Sequence[int], moves: dict[str, np.ndarray]) -> Figu
     ax.legend(frameon=False)
     style_axis(ax)
     return fig
+
+
+def plot_memory_gain(strengths: Sequence[float], gains: dict[str, list[np.ndarray]]) -> Figure:
+    """Points gained by using the past. Bands run from the worst seed to the best."""
+    styles = {
+        "Filter and solver": {"color": INK, "linestyle": "--"},
+        "PPO with GRU": {"color": "#6a4ce2"},
+        "PPO with averages": {"color": "#f2a600"},
+    }
+    fig, ax = plt.subplots(figsize=(7.5, 4.5), layout="constrained")
+    ax.axhline(0, color=MUTED, linewidth=0.8)
+    for name, line in styles.items():
+        ax.plot(strengths, [g.mean() for g in gains[name]], linewidth=2, label=name, **line)
+        low, high = ([f(g) for g in gains[name]] for f in (np.min, np.max))
+        ax.fill_between(strengths, low, high, color=line["color"], alpha=0.2, linewidth=0)
+    ax.set_xticks(strengths)
+    ax.set_xlabel("How strongly the hidden signal moves the price", color=MUTED)
+    ax.set_ylabel("Score gained over PPO without memory", color=MUTED)
+    ax.legend(frameon=False)
+    style_axis(ax)
+    return fig

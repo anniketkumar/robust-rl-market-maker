@@ -13,14 +13,29 @@ price goes up. That is adverse selection. Both effects are off by default.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
 from robust_mm.params import MarketParams
 
-# Maps (step, inventory of every episode, signal of every episode) to (bid distances, ask
-# distances). Policies that cannot see the signal must ignore it.
-Policy = Callable[[int, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
+
+class View(NamedTuple):
+    """Everything a policy may look at before it quotes, for every episode in the batch.
+
+    Policies that are not supposed to see the signal must ignore it.
+    """
+
+    step: int
+    inventory: np.ndarray
+    signal: np.ndarray | None = None
+    last_move: np.ndarray | None = None  # how far the mid-price moved in the previous step
+    last_trade: np.ndarray | None = None  # what customers did: 1 bought, -1 sold, 0 neither or both
+
+
+# Returns the bid distances and the ask distances from the mid-price. A policy may remember
+# earlier views, but must start afresh at step 0.
+Policy = Callable[[View], tuple[np.ndarray, np.ndarray]]
 
 
 @dataclass(frozen=True)
@@ -100,18 +115,21 @@ def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
     bid_filled = np.empty((n_steps, n_episodes), dtype=bool)
     ask_filled = np.empty((n_steps, n_episodes), dtype=bool)
 
+    last_move, last_trade = np.zeros(n_episodes), np.zeros(n_episodes, dtype=int)
     for i in range(n_steps):
         q = inventory[i]
-        bid_distance[i], ask_distance[i] = policy(i, q, signal[i])
+        bid_distance[i], ask_distance[i] = policy(View(i, q, signal[i], last_move, last_trade))
         bid_filled[i] = (shocks.bid[i] < fill_probability(bid_distance[i], p, -signal[i])) & (
             q < p.q_max
         )
         ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p, signal[i])) & (
             q > -p.q_max
         )
-        inventory[i + 1] = q + bid_filled[i].astype(int) - ask_filled[i].astype(int)
+        last_trade = ask_filled[i].astype(int) - bid_filled[i].astype(int)
+        inventory[i + 1] = q - last_trade
         drift = p.signal_drift * signal[i] * p.dt
-        mid[i + 1] = mid[i] + drift + p.sigma * np.sqrt(p.dt) * shocks.price[i]
+        last_move = drift + p.sigma * np.sqrt(p.dt) * shocks.price[i]
+        mid[i + 1] = mid[i] + last_move
         signal[i + 1] = memory * signal[i] + np.sqrt(1 - memory**2) * shocks.signal[i + 1]
 
     held = inventory[1:]

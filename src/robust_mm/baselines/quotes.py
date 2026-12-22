@@ -6,7 +6,7 @@ simulated market only accepts passive quotes, so distances are cut off at zero.
 
 import numpy as np
 
-from robust_mm.envs.numpy_env import Policy
+from robust_mm.envs.numpy_env import Policy, View
 from robust_mm.params import MarketParams
 
 
@@ -18,8 +18,8 @@ def as_spread(time_left: float, gamma: float, p: MarketParams) -> float:
 def symmetric(gamma: float, p: MarketParams) -> Policy:
     """The Avellaneda-Stoikov spread centred on the mid-price, ignoring inventory."""
 
-    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        half = np.full(q.shape, as_spread(p.horizon - step * p.dt, gamma, p) / 2)
+    def policy(view: View) -> tuple[np.ndarray, np.ndarray]:
+        half = np.full(view.inventory.shape, as_spread(p.horizon - view.step * p.dt, gamma, p) / 2)
         return half, half
 
     return policy
@@ -31,10 +31,10 @@ def avellaneda_stoikov(gamma: float, p: MarketParams) -> Policy:
     The same spread, centred on a price that moves against the current inventory.
     """
 
-    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        time_left = p.horizon - step * p.dt
+    def policy(view: View) -> tuple[np.ndarray, np.ndarray]:
+        time_left = p.horizon - view.step * p.dt
         half = as_spread(time_left, gamma, p) / 2
-        shift = q * gamma * p.sigma**2 * time_left
+        shift = view.inventory * gamma * p.sigma**2 * time_left
         return np.maximum(half + shift, 0), np.maximum(half - shift, 0)
 
     return policy
@@ -51,7 +51,8 @@ def glft(gamma: float, p: MarketParams) -> Policy:
     base = np.log(1 + gamma / p.k) / gamma
     skew = glft_skew(gamma, p)
 
-    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def policy(view: View) -> tuple[np.ndarray, np.ndarray]:
+        q = view.inventory
         bid = base + (2 * q + 1) / 2 * skew
         ask = base - (2 * q - 1) / 2 * skew
         return np.maximum(bid, 0), np.maximum(ask, 0)

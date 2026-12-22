@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from robust_mm.envs.numpy_env import Policy, fill_probability
+from robust_mm.envs.numpy_env import Policy, View, fill_probability
 from robust_mm.params import MarketParams
 
 DEFAULT_GRID = np.linspace(0, 6, 601)
@@ -29,15 +29,17 @@ class Solution:
         return float(self.value[0, self.q_max])
 
     def policy(self) -> Policy:
-        def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-            column = q + self.q_max
-            return self.bid_distance[step, column], self.ask_distance[step, column]
+        def policy(view: View) -> tuple[np.ndarray, np.ndarray]:
+            column = view.inventory + self.q_max
+            return self.bid_distance[view.step, column], self.ask_distance[view.step, column]
 
         return policy
 
 
 def best_quotes(
     after: np.ndarray,
+    buy: np.ndarray,
+    sell: np.ndarray,
     bid_fill: np.ndarray,
     ask_fill: np.ndarray,
     grid: np.ndarray,
@@ -45,12 +47,10 @@ def best_quotes(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Best bid, best ask and the resulting score for one step.
 
-    `after` holds the expected score from the end of the step, for each inventory held once
-    the fills are done. Inventory is its last axis. The fill probabilities have one more
-    axis, for the points of the grid.
+    `after` is the expected score from the end of the step if nothing fills. `buy` and `sell`
+    are what a filled bid and a filled ask add to it, on top of the distance earned. The fill
+    probabilities have one more axis, for the points of the grid.
     """
-    buy = np.concatenate([after[..., 1:], after[..., -1:]], axis=-1) - after
-    sell = np.concatenate([after[..., :1], after[..., :-1]], axis=-1) - after
 
     def at(fill: np.ndarray, choice: np.ndarray) -> np.ndarray:
         return np.take_along_axis(fill, choice[..., None], axis=-1)[..., 0]
@@ -79,6 +79,13 @@ def best_quotes(
     return grid[bid], grid[ask], value
 
 
+def inventory_gains(after: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """What holding one more unit, and one less, adds to the score. Inventory is the last axis."""
+    buy = np.concatenate([after[..., 1:], after[..., -1:]], axis=-1) - after
+    sell = np.concatenate([after[..., :1], after[..., :-1]], axis=-1) - after
+    return buy, sell
+
+
 def solve(p: MarketParams, grid: np.ndarray = DEFAULT_GRID) -> Solution:
     """Solve the market without a signal."""
     if p.signal_drift or p.signal_flow:
@@ -93,5 +100,7 @@ def solve(p: MarketParams, grid: np.ndarray = DEFAULT_GRID) -> Solution:
     ask = np.zeros((p.n_steps, len(q)))
     for i in reversed(range(p.n_steps)):
         after = value[i + 1] - p.phi * q**2 * p.dt
-        bid[i], ask[i], value[i] = best_quotes(after, bid_fill, ask_fill, grid)
+        bid[i], ask[i], value[i] = best_quotes(
+            after, *inventory_gains(after), bid_fill, ask_fill, grid
+        )
     return Solution(value, bid, ask, p.q_max)
