@@ -7,8 +7,8 @@ possible policy, then trained to survive an opponent that wants it to lose money
 domain randomisation, and what does it cost in normal conditions?
 
 **So far:** a PPO agent that starts from nothing and learns to score within 0.4% of the best possible
-policy, and that learns to trade on a price signal when there is one. The robustness experiments come
-next.
+policy, that learns to trade on a price signal when there is one, and that partly works out a hidden signal
+from past prices and trades. The robustness experiments come next.
 
 ## The market
 
@@ -102,6 +102,36 @@ price moves against them. The agent that sees the signal trades just before it m
 
 *Markouts at strength 10. The spread earned on each trade is left out.*
 
+## Working out a hidden signal
+
+In practice nobody hands you the signal. Here every agent is blind to it, but some can use the past.
+Rising prices, and customers who keep buying, both hint that it is high.
+
+| Score | 5 | 10 | 20 |
+|---|---|---|---|
+| PPO without memory | 46.5 ± 0.1 | 41.8 ± 0.2 | 35.3 ± 0.2 |
+| PPO with averages | 46.9 ± 0.2 | **45.3 ± 0.2** | 52.3 ± 0.5 |
+| PPO with a GRU | 46.9 ± 0.1 | 44.8 ± 0.2 | **54.1 ± 0.7** |
+| Filter and solver | 47.6 | 46.4 | 60.6 |
+| PPO that sees the signal | 52.8 ± 0.2 | 57.9 ± 0.3 | 79.1 ± 1.2 |
+
+The columns are the signal strengths from the section above. PPO rows are the mean of 5 seeds with a
+95% confidence interval, and every run is in [results/memory.csv](results/memory.csv).
+
+- **Averages** gives the agent a running average of recent price moves and trades, a feature chosen by
+  hand. **GRU** is a recurrent network that learns for itself what to remember.
+- **Filter and solver** is the classical answer: estimate the signal with a filter, then solve for the
+  best quotes. It is told the exact settings of the market, which the agents have to discover.
+
+![Score gained by using the past](docs/figures/memory.png)
+
+- **Memory helps, and more so when the signal is strong.** It recovers about three quarters of what the
+  classical benchmark gains at strengths 10 and 20.
+- **A recurrent network is not always better than a simple feature.** The averages win at strength 10,
+  and the GRU wins at strength 20.
+- **Trades are clues too.** A filter that used prices alone, and ignored what its own trades revealed,
+  scored below the agent with no memory at strength 5.
+
 ## How the optimum is found
 
 In this market only the inventory and the time left matter, so the best quotes can be found by
@@ -119,6 +149,7 @@ uv run pytest
 make baselines    # rebuilds the baseline table and its two figures
 make ppo          # trains five agents, about five minutes on four cores
 make signal       # trains forty agents, about thirty minutes on four cores
+make memory       # trains thirty agents, about an hour on four cores (run make signal first)
 ```
 
 ## References
@@ -126,3 +157,4 @@ make signal       # trains forty agents, about thirty minutes on four cores
 - Avellaneda and Stoikov (2008), *High-frequency trading in a limit order book*
 - Guéant, Lehalle and Fernandez-Tapia (2013), *Dealing with the inventory risk*
 - Schulman et al. (2017), *Proximal Policy Optimization Algorithms*
+- Cho et al. (2014), *Learning Phrase Representations using RNN Encoder-Decoder*, for the GRU
