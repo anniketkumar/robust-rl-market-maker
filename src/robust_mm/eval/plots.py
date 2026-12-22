@@ -143,3 +143,28 @@ def plot_memory_gain(strengths: Sequence[float], gains: dict[str, list[np.ndarra
     ax.legend(frameon=False)
     style_axis(ax)
     return fig
+
+
+def plot_worst_case(
+    attacks: Sequence[float], lines: dict[str, np.ndarray], best: np.ndarray, limit: float
+) -> Figure:
+    """Worst-case score for each strength of attack. Bands run from the worst seed to the best.
+
+    `lines` maps each agent to its scores, as (seeds, attacks). `best` is the best possible
+    score at each strength, and `limit` the strongest attack met in training.
+    """
+    fig, ax = plt.subplots(figsize=(7.5, 4.5), layout="constrained")
+    ax.plot(attacks, best, color=INK, linestyle="--", linewidth=2, label="Best possible")
+    for (name, scores), color in zip(
+        lines.items(), (BLUE, AQUA, "#f2a600", "#ec4647"), strict=True
+    ):
+        ax.plot(attacks, scores.mean(axis=0), color=color, linewidth=2, label=name)
+        ax.fill_between(
+            attacks, scores.min(axis=0), scores.max(axis=0), color=color, alpha=0.2, linewidth=0
+        )
+    ax.axvline(limit, color=MUTED, linewidth=0.8, linestyle=":", label="Strongest in training")
+    ax.set_xlabel("Strongest drift the opponent may use", color=MUTED)
+    ax.set_ylabel("Worst-case score", color=MUTED)
+    ax.legend(frameon=False)
+    style_axis(ax)
+    return fig
