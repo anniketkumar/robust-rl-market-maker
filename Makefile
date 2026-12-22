@@ -1,4 +1,4 @@
-.PHONY: test lint baselines ppo
+.PHONY: test lint baselines ppo signal
 
 test:
 	uv run pytest
@@ -14,3 +14,7 @@ baselines:
 # Trains five agents (about five minutes on four cores) and rebuilds results/ppo.csv
 ppo:
 	uv run python -m robust_mm.experiments.ppo
+
+# Trains forty agents (about thirty minutes on four cores) and rebuilds results/signal.csv
+signal:
+	uv run python -m robust_mm.experiments.signal
