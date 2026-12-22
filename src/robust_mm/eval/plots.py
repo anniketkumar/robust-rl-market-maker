@@ -1,0 +1,50 @@
+"""Figures."""
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.figure import Figure
+
+from robust_mm.envs.numpy_env import Episodes
+from robust_mm.params import MarketParams
+
+BLUE, ORANGE = "#257de0", "#f47230"
+INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
+
+
+def style_axis(ax: plt.Axes) -> None:
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.spines[["left", "bottom"]].set_color(GRID)
+    ax.tick_params(colors=MUTED, length=0)
+    ax.grid(axis="y", color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+
+
+def plot_episode(episodes: Episodes, p: MarketParams, index: int = 0) -> Figure:
+    """One episode: the mid-price, both quotes, every fill and the inventory.
+
+    This is the first thing to look at when a policy misbehaves.
+    """
+    time = np.arange(p.n_steps + 1) * p.dt
+    mid, inventory = episodes.mid[:, index], episodes.inventory[:, index]
+    bid = mid[:-1] - episodes.bid_distance[:, index]
+    ask = mid[:-1] + episodes.ask_distance[:, index]
+    bought, sold = episodes.bid_filled[:, index], episodes.ask_filled[:, index]
+
+    fig, (top, bottom) = plt.subplots(
+        2, 1, figsize=(10, 6.5), sharex=True, height_ratios=[3, 1], layout="constrained"
+    )
+    top.fill_between(time[:-1], bid, ask, step="post", color=GRID, label="Between bid and ask")
+    top.plot(time, mid, color=INK, linewidth=1.5, label="Mid-price")
+    markers = {"s": 45, "edgecolors": "white", "linewidths": 0.8, "zorder": 3}
+    top.scatter(time[:-1][bought], bid[bought], marker="^", color=BLUE, label="Bought", **markers)
+    top.scatter(time[:-1][sold], ask[sold], marker="v", color=ORANGE, label="Sold", **markers)
+    top.set_ylabel("Price", color=MUTED)
+    top.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncols=4, frameon=False)
+
+    bottom.step(time, inventory, where="post", color=INK, linewidth=1.5)
+    bottom.axhline(0, color=MUTED, linewidth=0.8)
+    bottom.set_ylabel("Inventory", color=MUTED)
+    bottom.set_xlabel("Time", color=MUTED)
+    for ax in (top, bottom):
+        style_axis(ax)
+    return fig

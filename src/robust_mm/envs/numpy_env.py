@@ -1,0 +1,99 @@
+"""Reference market simulator. Plain NumPy, written to be easy to check by hand.
+
+Each step happens in this order:
+
+1. The market maker chooses how far from the mid-price to place its bid and its ask.
+2. Each side fills with probability 1 - exp(-A exp(-k distance) dt).
+3. The mid-price moves, and the inventory held after the fills gains or loses value.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+
+from robust_mm.params import MarketParams
+
+# Maps (step, inventory of every episode) to (bid distances, ask distances).
+Policy = Callable[[int, np.ndarray], tuple[np.ndarray, np.ndarray]]
+
+
+@dataclass(frozen=True)
+class Shocks:
+    """All the randomness of a batch of episodes. Each array is (steps, episodes)."""
+
+    bid: np.ndarray  # uniform on [0, 1): the bid fills when this is below its probability
+    ask: np.ndarray
+    price: np.ndarray  # standard normal price shocks
+
+
+@dataclass(frozen=True)
+class Episodes:
+    """A batch of simulated episodes. Arrays are (steps, episodes) unless noted."""
+
+    mid: np.ndarray  # (steps + 1, episodes)
+    inventory: np.ndarray  # (steps + 1, episodes)
+    bid_distance: np.ndarray
+    ask_distance: np.ndarray
+    bid_filled: np.ndarray
+    ask_filled: np.ndarray
+    spread_capture: np.ndarray  # earned by filling away from the mid
+    inventory_pnl: np.ndarray  # earned or lost because the price moved
+    penalty: np.ndarray  # phi q^2 dt
+
+    @property
+    def pnl(self) -> np.ndarray:
+        """Total profit of each episode."""
+        return (self.spread_capture + self.inventory_pnl).sum(axis=0)
+
+    @property
+    def score(self) -> np.ndarray:
+        """Profit minus the inventory penalty: the quantity every agent maximises."""
+        return self.pnl - self.penalty.sum(axis=0)
+
+
+def draw_shocks(rng: np.random.Generator, n_steps: int, n_episodes: int) -> Shocks:
+    shape = (n_steps, n_episodes)
+    return Shocks(rng.random(shape), rng.random(shape), rng.standard_normal(shape))
+
+
+def fill_probability(distance: np.ndarray, p: MarketParams) -> np.ndarray:
+    return 1.0 - np.exp(-p.A * np.exp(-p.k * distance) * p.dt)
+
+
+def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
+    """Run one episode for each column of `shocks`.
+
+    Using the same shocks for two policies makes their comparison much less noisy.
+    """
+    n_steps, n_episodes = shocks.price.shape
+    if n_steps != p.n_steps:
+        raise ValueError(f"shocks cover {n_steps} steps but an episode has {p.n_steps}")
+
+    mid = np.full((n_steps + 1, n_episodes), p.s0)
+    inventory = np.zeros((n_steps + 1, n_episodes), dtype=int)
+    bid_distance = np.empty((n_steps, n_episodes))
+    ask_distance = np.empty((n_steps, n_episodes))
+    bid_filled = np.empty((n_steps, n_episodes), dtype=bool)
+    ask_filled = np.empty((n_steps, n_episodes), dtype=bool)
+
+    for i in range(n_steps):
+        q = inventory[i]
+        bid_distance[i], ask_distance[i] = policy(i, q)
+        bid_filled[i] = (shocks.bid[i] < fill_probability(bid_distance[i], p)) & (q < p.q_max)
+        ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p)) & (q > -p.q_max)
+        inventory[i + 1] = q + bid_filled[i].astype(int) - ask_filled[i].astype(int)
+        mid[i + 1] = mid[i] + p.sigma * np.sqrt(p.dt) * shocks.price[i]
+
+    held = inventory[1:]
+    return Episodes(
+        mid=mid,
+        inventory=inventory,
+        bid_distance=bid_distance,
+        ask_distance=ask_distance,
+        bid_filled=bid_filled,
+        ask_filled=ask_filled,
+        spread_capture=bid_filled * bid_distance + ask_filled * ask_distance,
+        inventory_pnl=held * np.diff(mid, axis=0),
+        penalty=p.phi * held**2 * p.dt,
+    )
