@@ -56,7 +56,11 @@ def main() -> None:
     plot_episode(simulate(solution.policy(), p, one), p).savefig(figures / "episode.png", dpi=160)
 
     q = np.arange(-5, 6)
-    start = {name: policy(0, q) for name, policy in policies.items() if name != "Symmetric"}
+    start = {
+        name: policy(0, q, np.zeros(len(q)))
+        for name, policy in policies.items()
+        if name != "Symmetric"
+    }
     plot_skew(start, q).savefig(figures / "skew.png", dpi=160)
 
 

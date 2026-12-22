@@ -9,6 +9,7 @@ from robust_mm.agents.ppo import (
     advantages,
     init_params,
     log_prob,
+    make_policy,
     quote_table,
     to_quotes,
     train,
@@ -43,7 +44,9 @@ def test_quotes_stay_in_range_and_skew_moves_them_apart():
 
 
 def test_untrained_agent_quotes_the_middle_of_the_range():
-    bid, ask = quote_table(init_params(jax.random.key(0), PPOConfig()), P)
+    config = PPOConfig()
+    policy = make_policy(init_params(jax.random.key(0), config), P, config)
+    bid, ask = quote_table(policy, P)
     assert bid.shape == ask.shape == (P.n_steps, 2 * P.q_max + 1)
     near_zero = slice(P.q_max - 5, P.q_max + 6)
     np.testing.assert_allclose(bid[:, near_zero], MAX_DISTANCE / 2, atol=0.05)
@@ -53,4 +56,4 @@ def test_a_short_run_already_beats_quotes_that_ignore_inventory():
     config = PPOConfig(n_updates=40, n_envs=256)
     params, _ = jax.jit(train, static_argnums=(1, 2))(jax.random.key(0), P, config)
     # Symmetric quotes score 54.5 and the optimum is 59.1.
-    assert expected_score(*quote_table(params, P), P) > 56
+    assert expected_score(*quote_table(make_policy(params, P, config), P), P) > 56

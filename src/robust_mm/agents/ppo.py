@@ -13,6 +13,7 @@ import numpy as np
 import optax
 
 from robust_mm.envs import jax_env
+from robust_mm.envs.numpy_env import Policy
 from robust_mm.params import MarketParams
 
 MAX_DISTANCE = 3.0
@@ -30,6 +31,11 @@ class PPOConfig(NamedTuple):
     max_grad_norm: float = 0.5
     hidden: int = 64
     initial_log_std: float = -1.0
+    sees_signal: bool = False
+
+    @property
+    def obs_size(self) -> int:
+        return 3 if self.sees_signal else 2
 
 
 class Params(NamedTuple):
@@ -66,9 +72,9 @@ def mlp(layers: list, x: jax.Array) -> jax.Array:
     return x @ weights + bias
 
 
-def init_params(key: jax.Array, config: PPOConfig, obs_size: int = 2) -> Params:
+def init_params(key: jax.Array, config: PPOConfig) -> Params:
     actor_key, critic_key = jax.random.split(key)
-    hidden = [obs_size, config.hidden, config.hidden]
+    hidden = [config.obs_size, config.hidden, config.hidden]
     return Params(
         actor=init_mlp(actor_key, [*hidden, 2], last_scale=0.01),
         critic=init_mlp(critic_key, [*hidden, 1], last_scale=1.0),
@@ -76,9 +82,13 @@ def init_params(key: jax.Array, config: PPOConfig, obs_size: int = 2) -> Params:
     )
 
 
-def network_input(obs: jax.Array, p: MarketParams) -> jax.Array:
-    """Put both features on a similar scale. Inventory is usually a few units, not `q_max`."""
-    return obs * jnp.array([p.q_max / 5.0, 2.0]) - jnp.array([0.0, 1.0])
+def network_input(obs: jax.Array, p: MarketParams, config: PPOConfig) -> jax.Array:
+    """Put the features on a similar scale, and hide the signal from agents without it.
+
+    Inventory is usually a few units, far less than `q_max`.
+    """
+    scaled = obs * jnp.array([p.q_max / 5.0, 2.0, 1.0]) - jnp.array([0.0, 1.0, 0.0])
+    return scaled[..., : config.obs_size]
 
 
 def to_quotes(raw_action: jax.Array) -> jax.Array:
@@ -97,22 +107,23 @@ def log_prob(mean: jax.Array, log_std: jax.Array, action: jax.Array) -> jax.Arra
     return -(0.5 * z**2 + log_std + 0.5 * jnp.log(2 * jnp.pi)).sum(-1)
 
 
-def rollout(key: jax.Array, params: Params, p: MarketParams, n_envs: int) -> Batch:
-    """Play `n_envs` complete episodes with the current policy."""
+def rollout(key: jax.Array, params: Params, p: MarketParams, config: PPOConfig) -> Batch:
+    """Play `config.n_envs` complete episodes with the current policy."""
 
     def body(state, key):
         act_key, env_key = jax.random.split(key)
-        obs = network_input(jax.vmap(jax_env.observe, (0, None))(state, p), p)
+        obs = network_input(jax.vmap(jax_env.observe, (0, None))(state, p), p, config)
         mean = mlp(params.actor, obs)
         raw = mean + jnp.exp(params.log_std) * jax.random.normal(act_key, mean.shape)
         state, reward, _, _ = jax.vmap(jax_env.step, (0, 0, 0, None))(
-            jax.random.split(env_key, n_envs), state, to_quotes(raw), p
+            jax.random.split(env_key, config.n_envs), state, to_quotes(raw), p
         )
         value = mlp(params.critic, obs)[..., 0]
         return state, Batch(obs, raw, log_prob(mean, params.log_std, raw), value, reward)
 
-    start = jax.tree.map(lambda x: jnp.broadcast_to(x, (n_envs,)), jax_env.reset(p))
-    return jax.lax.scan(body, start, jax.random.split(key, p.n_steps))[1]
+    reset_key, steps_key = jax.random.split(key)
+    start = jax.vmap(jax_env.reset, (0, None))(jax.random.split(reset_key, config.n_envs), p)
+    return jax.lax.scan(body, start, jax.random.split(steps_key, p.n_steps))[1]
 
 
 def advantages(reward: jax.Array, value: jax.Array, gae_lambda: float) -> jax.Array:
@@ -161,7 +172,7 @@ def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, j
     def update(carry, key):
         params, opt_state, return_var, count = carry
         rollout_key, *epoch_keys = jax.random.split(key, config.n_epochs + 1)
-        batch = rollout(rollout_key, params, p, config.n_envs)
+        batch = rollout(rollout_key, params, p, config)
         score = batch.reward.sum(0).mean()
 
         # Scale rewards by a running estimate of the spread of returns, so that the critic
@@ -189,10 +200,24 @@ def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, j
     return carry[0], scores
 
 
-def quote_table(params: Params, p: MarketParams) -> tuple[np.ndarray, np.ndarray]:
-    """Quotes of the trained agent, without exploration noise, for every step and inventory."""
-    step, q = jnp.meshgrid(jnp.arange(p.n_steps), jnp.arange(-p.q_max, p.q_max + 1), indexing="ij")
-    state = jax_env.State(step, jnp.full(step.shape, p.s0), q)
-    observe = jax.vmap(jax.vmap(jax_env.observe, (0, None)), (0, None))
-    quotes = np.asarray(to_quotes(mlp(params.actor, network_input(observe(state, p), p))), float)
-    return quotes[..., 0], quotes[..., 1]
+def make_policy(params: Params, p: MarketParams, config: PPOConfig) -> Policy:
+    """The trained agent as a simulator policy, without exploration noise."""
+
+    @jax.jit
+    def quotes(step, q, signal):
+        state = jax_env.State(step, jnp.array(p.s0), q, signal)
+        observe = jax.vmap(jax_env.observe, (jax_env.State(None, None, 0, 0), None))
+        return to_quotes(mlp(params.actor, network_input(observe(state, p), p, config)))
+
+    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        both = np.asarray(quotes(step, q, signal), dtype=float)
+        return both[:, 0], both[:, 1]
+
+    return policy
+
+
+def quote_table(policy: Policy, p: MarketParams) -> tuple[np.ndarray, np.ndarray]:
+    """Quotes of a policy that ignores the signal, for every step and inventory."""
+    q = np.arange(-p.q_max, p.q_max + 1)
+    rows = [policy(step, q, np.zeros(len(q))) for step in range(p.n_steps)]
+    return np.stack([bid for bid, _ in rows]), np.stack([ask for _, ask in rows])

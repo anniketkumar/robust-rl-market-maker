@@ -13,7 +13,7 @@ from robust_mm.params import MarketParams
 def test_episode_plot_shows_every_fill():
     p = MarketParams()
     ep = simulate(
-        lambda step, q: (np.full(q.shape, 0.7), np.full(q.shape, 0.7)),
+        lambda step, q, signal: (np.full(q.shape, 0.7), np.full(q.shape, 0.7)),
         p,
         draw_shocks(np.random.default_rng(0), p.n_steps, 1),
     )

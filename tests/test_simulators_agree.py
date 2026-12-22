@@ -5,40 +5,44 @@ import pytest
 
 from robust_mm.envs import jax_env, numpy_env
 from robust_mm.params import MarketParams
-from robust_mm.solver.optimal import solve
+
+PLAIN = MarketParams()
+WITH_SIGNAL = MarketParams(signal_drift=10.0, signal_flow=0.5)
 
 
-@pytest.fixture(scope="module")
-def solution():
-    return solve(MarketParams())
+def quotes(q, signal):
+    """Any policy that reacts to both inventory and signal will do."""
+    return 0.8 + 0.06 * q - 0.2 * signal, 0.8 - 0.06 * q + 0.2 * signal
 
 
-def quote_table(solution):
-    return jnp.stack([solution.bid_distance, solution.ask_distance], axis=-1)
-
-
-def test_same_shocks_give_the_same_episodes(solution):
-    p = MarketParams()
+@pytest.mark.parametrize("p", [PLAIN, WITH_SIGNAL], ids=["plain", "signal"])
+def test_same_shocks_give_the_same_episodes(p):
     shocks = numpy_env.draw_shocks(np.random.default_rng(0), p.n_steps, 200)
-    expected = numpy_env.simulate(solution.policy(), p, shocks)
+    expected = numpy_env.simulate(lambda step, q, signal: quotes(q, signal), p, shocks)
 
     # Double precision, so that a random draw close to a fill probability lands on the
     # same side of it in both simulators.
     with jax.enable_x64(True):
-        table = quote_table(solution)
 
-        def run(shocks):
+        def run(first_signal, shocks):
             def body(state, shock):
-                action = table[state.step, state.inventory + p.q_max]
+                action = jnp.array(quotes(state.inventory, state.signal))
                 state, reward, done, info = jax_env.apply_shock(state, action, shock, p)
                 return state, (state, reward, done, info)
 
-            return jax.lax.scan(body, jax_env.reset(p), shocks)[1]
+            start = jax_env.reset(jax.random.key(0), p)._replace(signal=first_signal)
+            return jax.lax.scan(body, start, shocks)[1]
 
-        batch = jax_env.Shock(*(jnp.asarray(s.T) for s in (shocks.bid, shocks.ask, shocks.price)))
-        states, reward, done, info = jax.jit(jax.vmap(run))(batch)
+        batch = jax_env.Shock(
+            bid=jnp.asarray(shocks.bid.T),
+            ask=jnp.asarray(shocks.ask.T),
+            price=jnp.asarray(shocks.price.T),
+            signal=jnp.asarray(shocks.signal[1:].T),
+        )
+        states, reward, done, info = jax.jit(jax.vmap(run))(jnp.asarray(shocks.signal[0]), batch)
 
     np.testing.assert_array_equal(states.inventory.T, expected.inventory[1:])
+    np.testing.assert_allclose(states.signal.T, expected.signal[1:], atol=1e-12)
     np.testing.assert_allclose(states.mid.T, expected.mid[1:], rtol=1e-12)
     np.testing.assert_allclose(info.spread_capture.T, expected.spread_capture, atol=1e-12)
     np.testing.assert_allclose(info.inventory_pnl.T, expected.inventory_pnl, atol=1e-10)
@@ -46,26 +50,28 @@ def test_same_shocks_give_the_same_episodes(solution):
     assert not done[:, :-1].any() and done[:, -1].all()
 
 
-def test_jax_random_draws_reach_the_solved_score(solution):
-    p = MarketParams()
-    table = quote_table(solution)
-
+@pytest.mark.parametrize("p", [PLAIN, WITH_SIGNAL], ids=["plain", "signal"])
+def test_random_draws_give_the_same_average_score(p):
     def run(key):
         def body(state, key):
-            action = table[state.step, state.inventory + p.q_max]
+            action = jnp.array(quotes(state.inventory, state.signal))
             state, reward, _, _ = jax_env.step(key, state, action, p)
             return state, reward
 
-        return jax.lax.scan(body, jax_env.reset(p), jax.random.split(key, p.n_steps))[1].sum()
+        reset_key, steps_key = jax.random.split(key)
+        start = jax_env.reset(reset_key, p)
+        return jax.lax.scan(body, start, jax.random.split(steps_key, p.n_steps))[1].sum()
 
-    n = 50_000
-    score = jax.jit(jax.vmap(run))(jax.random.split(jax.random.key(0), n))
-    assert abs(score.mean() - solution.score) < 4 * score.std() / np.sqrt(n)
+    n = 20_000
+    ours = np.asarray(jax.jit(jax.vmap(run))(jax.random.split(jax.random.key(0), n)))
+    shocks = numpy_env.draw_shocks(np.random.default_rng(1), p.n_steps, n)
+    theirs = numpy_env.simulate(lambda step, q, signal: quotes(q, signal), p, shocks).score
+    standard_error = np.sqrt((ours.var() + theirs.var()) / n)
+    assert abs(ours.mean() - theirs.mean()) < 4 * standard_error
 
 
 def test_observation_is_scaled():
-    p = MarketParams()
-    start = jax_env.reset(p)
-    np.testing.assert_allclose(jax_env.observe(start, p), [0, 1])
-    end = start._replace(step=jnp.array(p.n_steps), inventory=jnp.array(-p.q_max))
-    np.testing.assert_allclose(jax_env.observe(end, p), [-1, 0])
+    start = jax_env.reset(jax.random.key(0), PLAIN)._replace(signal=jnp.array(0.5))
+    np.testing.assert_allclose(jax_env.observe(start, PLAIN), [0, 1, 0.5])
+    end = start._replace(step=jnp.array(PLAIN.n_steps), inventory=jnp.array(-PLAIN.q_max))
+    np.testing.assert_allclose(jax_env.observe(end, PLAIN), [-1, 0, 0.5])
