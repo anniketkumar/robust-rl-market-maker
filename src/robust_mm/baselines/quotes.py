@@ -18,7 +18,7 @@ def as_spread(time_left: float, gamma: float, p: MarketParams) -> float:
 def symmetric(gamma: float, p: MarketParams) -> Policy:
     """The Avellaneda-Stoikov spread centred on the mid-price, ignoring inventory."""
 
-    def policy(step: int, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         half = np.full(q.shape, as_spread(p.horizon - step * p.dt, gamma, p) / 2)
         return half, half
 
@@ -31,7 +31,7 @@ def avellaneda_stoikov(gamma: float, p: MarketParams) -> Policy:
     The same spread, centred on a price that moves against the current inventory.
     """
 
-    def policy(step: int, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         time_left = p.horizon - step * p.dt
         half = as_spread(time_left, gamma, p) / 2
         shift = q * gamma * p.sigma**2 * time_left
@@ -51,7 +51,7 @@ def glft(gamma: float, p: MarketParams) -> Policy:
     base = np.log(1 + gamma / p.k) / gamma
     skew = glft_skew(gamma, p)
 
-    def policy(step: int, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         bid = base + (2 * q + 1) / 2 * skew
         ask = base - (2 * q - 1) / 2 * skew
         return np.maximum(bid, 0), np.maximum(ask, 0)

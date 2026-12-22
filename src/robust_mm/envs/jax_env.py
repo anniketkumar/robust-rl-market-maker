@@ -16,6 +16,7 @@ class State(NamedTuple):
     step: jax.Array  # an integer: adding up dt in 32-bit floats would give 201 steps, not 200
     mid: jax.Array
     inventory: jax.Array
+    signal: jax.Array
 
 
 class Shock(NamedTuple):
@@ -24,6 +25,7 @@ class Shock(NamedTuple):
     bid: jax.Array  # uniform on [0, 1)
     ask: jax.Array
     price: jax.Array  # standard normal
+    signal: jax.Array  # standard normal
 
 
 class Info(NamedTuple):
@@ -36,24 +38,34 @@ class Info(NamedTuple):
     ask_filled: jax.Array
 
 
-def reset(p: MarketParams) -> State:
-    return State(step=jnp.array(0), mid=jnp.array(p.s0, float), inventory=jnp.array(0))
-
-
-def observe(state: State, p: MarketParams) -> jax.Array:
-    """Inventory and time left. In this market nothing else helps."""
-    return jnp.array([state.inventory / p.q_max, 1 - state.step / p.n_steps])
-
-
-def draw_shock(key: jax.Array) -> Shock:
-    bid_key, ask_key, price_key = jax.random.split(key, 3)
-    return Shock(
-        jax.random.uniform(bid_key), jax.random.uniform(ask_key), jax.random.normal(price_key)
+def reset(key: jax.Array, p: MarketParams) -> State:
+    return State(
+        step=jnp.array(0),
+        mid=jnp.array(p.s0, float),
+        inventory=jnp.array(0),
+        signal=jax.random.normal(key),
     )
 
 
-def fill_probability(distance: jax.Array, p: MarketParams) -> jax.Array:
-    return 1 - jnp.exp(-p.A * jnp.exp(-p.k * distance) * p.dt)
+def observe(state: State, p: MarketParams) -> jax.Array:
+    """Inventory, time left and the signal."""
+    return jnp.array([state.inventory / p.q_max, 1 - state.step / p.n_steps, state.signal])
+
+
+def draw_shock(key: jax.Array) -> Shock:
+    bid_key, ask_key, price_key, signal_key = jax.random.split(key, 4)
+    return Shock(
+        bid=jax.random.uniform(bid_key),
+        ask=jax.random.uniform(ask_key),
+        price=jax.random.normal(price_key),
+        signal=jax.random.normal(signal_key),
+    )
+
+
+def fill_probability(distance: jax.Array, p: MarketParams, pressure: jax.Array) -> jax.Array:
+    """See `numpy_env.fill_probability`."""
+    flow = jnp.exp(p.signal_flow * pressure - p.signal_flow**2 / 2)
+    return 1 - jnp.exp(-p.A * flow * jnp.exp(-p.k * distance) * p.dt)
 
 
 def apply_shock(
@@ -62,10 +74,12 @@ def apply_shock(
     """Advance one step. `action` holds the bid and ask distances from the mid-price."""
     bid_distance, ask_distance = action
     q = state.inventory
-    bid_filled = (shock.bid < fill_probability(bid_distance, p)) & (q < p.q_max)
-    ask_filled = (shock.ask < fill_probability(ask_distance, p)) & (q > -p.q_max)
+    bid_filled = (shock.bid < fill_probability(bid_distance, p, -state.signal)) & (q < p.q_max)
+    ask_filled = (shock.ask < fill_probability(ask_distance, p, state.signal)) & (q > -p.q_max)
     q = q + bid_filled.astype(int) - ask_filled.astype(int)
-    move = p.sigma * jnp.sqrt(p.dt) * shock.price
+    move = p.signal_drift * state.signal * p.dt + p.sigma * jnp.sqrt(p.dt) * shock.price
+    memory = p.signal_memory
+    signal = memory * state.signal + jnp.sqrt(1 - memory**2) * shock.signal
 
     # Add up the pieces of the profit directly. Subtracting one total wealth from the
     # next would lose precision, because both are large.
@@ -77,7 +91,7 @@ def apply_shock(
         ask_filled=ask_filled,
     )
     reward = info.spread_capture + info.inventory_pnl - info.penalty
-    new_state = State(state.step + 1, state.mid + move, q)
+    new_state = State(state.step + 1, state.mid + move, q, signal)
     return new_state, reward, new_state.step >= p.n_steps, info
 
 

@@ -1,5 +1,7 @@
 """Figures."""
 
+from collections.abc import Sequence
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.figure import Figure
@@ -81,6 +83,42 @@ def plot_learned_quotes(
     ax.plot(q, as_bid, color=ORANGE, linewidth=2, label="Avellaneda-Stoikov")
     ax.set_xlabel("Inventory", color=MUTED)
     ax.set_ylabel("Distance of the bid from the mid-price", color=MUTED)
+    ax.legend(frameon=False)
+    style_axis(ax)
+    return fig
+
+
+# Each strategy keeps its color and line style in every figure that compares them.
+STRATEGY_STYLES = {
+    "Near-optimal with signal": {"color": INK, "linestyle": "--"},
+    "PPO with signal": {"color": BLUE},
+    "PPO without signal": {"color": AQUA},
+    "Avellaneda-Stoikov": {"color": ORANGE},
+}
+
+
+def plot_signal_value(strengths: Sequence[float], scores: dict[str, list[np.ndarray]]) -> Figure:
+    """Mean score as the signal gets stronger. Bands run from the worst seed to the best."""
+    fig, ax = plt.subplots(figsize=(7.5, 4.5), layout="constrained")
+    for name, line in STRATEGY_STYLES.items():
+        ax.plot(strengths, [s.mean() for s in scores[name]], linewidth=2, label=name, **line)
+        low, high = ([f(s) for s in scores[name]] for f in (np.min, np.max))
+        ax.fill_between(strengths, low, high, color=line["color"], alpha=0.2, linewidth=0)
+    ax.set_xlabel("How strongly the signal moves the price", color=MUTED)
+    ax.set_ylabel("Score", color=MUTED)
+    ax.legend(frameon=False)
+    style_axis(ax)
+    return fig
+
+
+def plot_markouts(horizons: Sequence[int], moves: dict[str, np.ndarray]) -> Figure:
+    """Average price move in the market maker's favour after each trade."""
+    fig, ax = plt.subplots(figsize=(7.5, 4.5), layout="constrained")
+    ax.axhline(0, color=MUTED, linewidth=0.8)
+    for name, line in STRATEGY_STYLES.items():
+        ax.plot(horizons, moves[name].mean(axis=1), linewidth=2, label=name, **line)
+    ax.set_xlabel("Steps after the trade", color=MUTED)
+    ax.set_ylabel("Average price move in our favour", color=MUTED)
     ax.legend(frameon=False)
     style_axis(ax)
     return fig

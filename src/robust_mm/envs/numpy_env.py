@@ -5,6 +5,10 @@ Each step happens in this order:
 1. The market maker chooses how far from the mid-price to place its bid and its ask.
 2. Each side fills with probability 1 - exp(-A exp(-k distance) dt).
 3. The mid-price moves, and the inventory held after the fills gains or loses value.
+
+A signal can predict the price. When it is positive the price tends to rise, and informed
+traders buy more and sell less, so the market maker's ask fills more often just before the
+price goes up. That is adverse selection. Both effects are off by default.
 """
 
 from collections.abc import Callable
@@ -14,8 +18,9 @@ import numpy as np
 
 from robust_mm.params import MarketParams
 
-# Maps (step, inventory of every episode) to (bid distances, ask distances).
-Policy = Callable[[int, np.ndarray], tuple[np.ndarray, np.ndarray]]
+# Maps (step, inventory of every episode, signal of every episode) to (bid distances, ask
+# distances). Policies that cannot see the signal must ignore it.
+Policy = Callable[[int, np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,7 @@ class Shocks:
     bid: np.ndarray  # uniform on [0, 1): the bid fills when this is below its probability
     ask: np.ndarray
     price: np.ndarray  # standard normal price shocks
+    signal: np.ndarray  # standard normal, (steps + 1, episodes): the first row starts the signal
 
 
 @dataclass(frozen=True)
@@ -33,6 +39,7 @@ class Episodes:
 
     mid: np.ndarray  # (steps + 1, episodes)
     inventory: np.ndarray  # (steps + 1, episodes)
+    signal: np.ndarray  # (steps + 1, episodes)
     bid_distance: np.ndarray
     ask_distance: np.ndarray
     bid_filled: np.ndarray
@@ -54,11 +61,24 @@ class Episodes:
 
 def draw_shocks(rng: np.random.Generator, n_steps: int, n_episodes: int) -> Shocks:
     shape = (n_steps, n_episodes)
-    return Shocks(rng.random(shape), rng.random(shape), rng.standard_normal(shape))
+    return Shocks(
+        bid=rng.random(shape),
+        ask=rng.random(shape),
+        price=rng.standard_normal(shape),
+        signal=rng.standard_normal((n_steps + 1, n_episodes)),
+    )
 
 
-def fill_probability(distance: np.ndarray, p: MarketParams) -> np.ndarray:
-    return 1.0 - np.exp(-p.A * np.exp(-p.k * distance) * p.dt)
+def fill_probability(
+    distance: np.ndarray, p: MarketParams, pressure: np.ndarray | float = 0.0
+) -> np.ndarray:
+    """Chance that a quote fills in one step.
+
+    `pressure` is the signal for the ask and minus the signal for the bid. The last term
+    keeps the average number of orders the same however strongly traders follow the signal.
+    """
+    flow = np.exp(p.signal_flow * pressure - p.signal_flow**2 / 2)
+    return 1.0 - np.exp(-p.A * flow * np.exp(-p.k * distance) * p.dt)
 
 
 def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
@@ -72,6 +92,9 @@ def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
 
     mid = np.full((n_steps + 1, n_episodes), p.s0)
     inventory = np.zeros((n_steps + 1, n_episodes), dtype=int)
+    signal = np.empty((n_steps + 1, n_episodes))
+    signal[0] = shocks.signal[0]
+    memory = p.signal_memory
     bid_distance = np.empty((n_steps, n_episodes))
     ask_distance = np.empty((n_steps, n_episodes))
     bid_filled = np.empty((n_steps, n_episodes), dtype=bool)
@@ -79,16 +102,23 @@ def simulate(policy: Policy, p: MarketParams, shocks: Shocks) -> Episodes:
 
     for i in range(n_steps):
         q = inventory[i]
-        bid_distance[i], ask_distance[i] = policy(i, q)
-        bid_filled[i] = (shocks.bid[i] < fill_probability(bid_distance[i], p)) & (q < p.q_max)
-        ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p)) & (q > -p.q_max)
+        bid_distance[i], ask_distance[i] = policy(i, q, signal[i])
+        bid_filled[i] = (shocks.bid[i] < fill_probability(bid_distance[i], p, -signal[i])) & (
+            q < p.q_max
+        )
+        ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p, signal[i])) & (
+            q > -p.q_max
+        )
         inventory[i + 1] = q + bid_filled[i].astype(int) - ask_filled[i].astype(int)
-        mid[i + 1] = mid[i] + p.sigma * np.sqrt(p.dt) * shocks.price[i]
+        drift = p.signal_drift * signal[i] * p.dt
+        mid[i + 1] = mid[i] + drift + p.sigma * np.sqrt(p.dt) * shocks.price[i]
+        signal[i + 1] = memory * signal[i] + np.sqrt(1 - memory**2) * shocks.signal[i + 1]
 
     held = inventory[1:]
     return Episodes(
         mid=mid,
         inventory=inventory,
+        signal=signal,
         bid_distance=bid_distance,
         ask_distance=ask_distance,
         bid_filled=bid_filled,

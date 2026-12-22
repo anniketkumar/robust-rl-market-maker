@@ -18,6 +18,6 @@ def test_optimal_quotes_score_the_solved_value():
 def test_matches_simulation():
     policy = glft(0.1, P)
     q = np.arange(-P.q_max, P.q_max + 1)
-    bid, ask = (np.tile(side, (P.n_steps, 1)) for side in policy(0, q))
+    bid, ask = (np.tile(side, (P.n_steps, 1)) for side in policy(0, q, None))
     score = simulate(policy, P, draw_shocks(np.random.default_rng(0), P.n_steps, 20_000)).score
     assert abs(score.mean() - expected_score(bid, ask, P)) < 4 * score.std() / np.sqrt(20_000)

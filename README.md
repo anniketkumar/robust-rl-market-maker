@@ -6,8 +6,9 @@ possible policy, then trained to survive an opponent that wants it to lose money
 **Research question:** when does adversarial training make a market-making agent more robust than
 domain randomisation, and what does it cost in normal conditions?
 
-**So far:** a PPO agent that starts from nothing and learns to score within 0.3% of the best possible
-policy, across five random seeds. The robustness experiments come next.
+**So far:** a PPO agent that starts from nothing and learns to score within 0.4% of the best possible
+policy, and that learns to trade on a price signal when there is one. The robustness experiments come
+next.
 
 ## The market
 
@@ -55,10 +56,10 @@ Each trained agent is scored exactly, without simulation noise.
 |---|---|---|
 | Avellaneda–Stoikov | 56.76 | 2.35 |
 | GLFT | 58.47 | 0.64 |
-| **PPO, mean of 5 seeds** | **58.99** | **0.12 ± 0.04** |
+| **PPO, mean of 5 seeds** | **58.96** | **0.15 ± 0.06** |
 | Optimal | 59.11 | 0 |
 
-The ± is a 95% confidence interval across seeds. The worst seed has a gap of 0.17, so every seed beats
+The ± is a 95% confidence interval across seeds. The worst seed has a gap of 0.22, so every seed beats
 both formulas. Settings were chosen on a separate seed that is not in the table. Every seed is in
 [results/ppo.csv](results/ppo.csv).
 
@@ -69,12 +70,46 @@ to the optimal line, not the Avellaneda–Stoikov one.*
 
 This is the check that the learning code works, and the later experiments depend on it.
 
+## Trading on a signal
+
+Real markets contain traders who know more than you do. Here a signal hints at the next price moves,
+and informed traders act on it: they buy from you just before the price rises. That is adverse
+selection. Each column is a signal strength: how fast the price drifts for each unit of the signal.
+
+| Score | 0 | 5 | 10 | 20 |
+|---|---|---|---|---|
+| GLFT | 52.8 | 41.4 | 29.9 | 7.0 |
+| Avellaneda–Stoikov | 52.4 | 45.8 | 39.1 | 25.9 |
+| PPO without the signal | 54.0 ± 0.1 | 46.5 ± 0.1 | 41.8 ± 0.2 | 35.3 ± 0.2 |
+| **PPO with the signal** | **54.7 ± 0.1** | **52.8 ± 0.2** | **57.9 ± 0.3** | **79.1 ± 1.2** |
+| Near-optimal with the signal | 55.1 | 53.3 | 58.9 | 83.6 |
+
+PPO rows are the mean of 5 seeds with a 95% confidence interval. The settings are the ones chosen for
+the simple market. Informed traders are present in every column, including the first, so scores there
+are lower than in the tables above. Every run is in [results/signal.csv](results/signal.csv).
+
+![Score as the signal gets stronger](docs/figures/signal_value.png)
+
+- **Reading the signal is worth a lot.** At strength 10 it adds 16 points over the same agent without it.
+- **The agent defends itself even when it cannot see the signal.** It learns to hold less inventory, and
+  still beats both formulas when the signal moves the price.
+- **There is room to improve.** At strength 20 the agent is about 4.5 points short of near-optimal.
+
+A markout is how far the price moves in your favour after a trade. The formulas trade just before the
+price moves against them. The agent that sees the signal trades just before it moves its way.
+
+![Price move after each trade](docs/figures/markouts.png)
+
+*Markouts at strength 10. The spread earned on each trade is left out.*
+
 ## How the optimum is found
 
 In this market only the inventory and the time left matter, so the best quotes can be found by
 working backwards from the last step ([solver/optimal.py](src/robust_mm/solver/optimal.py)). That
 gives an exact yardstick for a learned agent. The tests check it against a search over every pair of
-quotes, and against both simulators.
+quotes, and against simulation. With a signal the same method runs on a grid of signal values
+([solver/signal.py](src/robust_mm/solver/signal.py)), so that reference is very close to the best but not
+exact.
 
 ## Run it
 
@@ -83,6 +118,7 @@ uv sync
 uv run pytest
 make baselines    # rebuilds the baseline table and its two figures
 make ppo          # trains five agents, about five minutes on four cores
+make signal       # trains forty agents, about thirty minutes on four cores
 ```
 
 ## References

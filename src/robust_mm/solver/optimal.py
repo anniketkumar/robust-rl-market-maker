@@ -29,54 +29,69 @@ class Solution:
         return float(self.value[0, self.q_max])
 
     def policy(self) -> Policy:
-        def policy(step: int, q: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        def policy(step: int, q: np.ndarray, signal: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
             column = q + self.q_max
             return self.bid_distance[step, column], self.ask_distance[step, column]
 
         return policy
 
 
-def solve(p: MarketParams, grid: np.ndarray = DEFAULT_GRID, max_sweeps: int = 50) -> Solution:
+def best_quotes(
+    after: np.ndarray,
+    bid_fill: np.ndarray,
+    ask_fill: np.ndarray,
+    grid: np.ndarray,
+    max_sweeps: int = 50,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Best bid, best ask and the resulting score for one step.
+
+    `after` holds the expected score from the end of the step, for each inventory held once
+    the fills are done. Inventory is its last axis. The fill probabilities have one more
+    axis, for the points of the grid.
+    """
+    buy = np.concatenate([after[..., 1:], after[..., -1:]], axis=-1) - after
+    sell = np.concatenate([after[..., :1], after[..., :-1]], axis=-1) - after
+
+    def at(fill: np.ndarray, choice: np.ndarray) -> np.ndarray:
+        return np.take_along_axis(fill, choice[..., None], axis=-1)[..., 0]
+
+    # If both sides fill, the inventory does not change, so the two quotes interact through
+    # the product of their probabilities. Improve one side at a time until neither changes.
+    ask = np.zeros(after.shape, dtype=int)
+    for _ in range(max_sweeps):
+        p_ask = at(ask_fill, ask)
+        bid = (bid_fill * (grid + (buy - p_ask * (buy + sell))[..., None])).argmax(axis=-1)
+        p_bid = at(bid_fill, bid)
+        new_ask = (ask_fill * (grid + (sell - p_bid * (buy + sell))[..., None])).argmax(axis=-1)
+        converged = np.array_equal(new_ask, ask)
+        ask = new_ask
+        if converged:
+            break
+    else:
+        raise RuntimeError("quotes did not settle")
+
+    value = (
+        after
+        + p_bid * (grid[bid] + buy)
+        + p_ask * (grid[ask] + sell)
+        - p_bid * p_ask * (buy + sell)
+    )
+    return grid[bid], grid[ask], value
+
+
+def solve(p: MarketParams, grid: np.ndarray = DEFAULT_GRID) -> Solution:
+    """Solve the market without a signal."""
+    if p.signal_drift or p.signal_flow:
+        raise ValueError("this market has a signal: use robust_mm.solver.signal")
     q = np.arange(-p.q_max, p.q_max + 1)
-    n = len(q)
     # Probability of a fill for (inventory, grid point). It is zero at the inventory cap.
     bid_fill = fill_probability(grid, p) * (q < p.q_max)[:, None]
     ask_fill = fill_probability(grid, p) * (q > -p.q_max)[:, None]
 
-    value = np.zeros((p.n_steps + 1, n))
-    best_bid = np.zeros((p.n_steps, n), dtype=int)
-    best_ask = np.zeros((p.n_steps, n), dtype=int)
-    rows = np.arange(n)
-    ask = np.zeros(n, dtype=int)
-
+    value = np.zeros((p.n_steps + 1, len(q)))
+    bid = np.zeros((p.n_steps, len(q)))
+    ask = np.zeros((p.n_steps, len(q)))
     for i in reversed(range(p.n_steps)):
-        # Expected score after this step, for each inventory held once the fills are done.
         after = value[i + 1] - p.phi * q**2 * p.dt
-        buy = np.append(after[1:], after[-1]) - after  # gain from holding one more
-        sell = np.append(after[0], after[:-1]) - after  # gain from holding one less
-
-        # If both sides fill, the inventory does not change, so the two quotes interact
-        # through the product of their probabilities. Improve one side at a time until
-        # neither changes.
-        for _ in range(max_sweeps):
-            p_ask = ask_fill[rows, ask]
-            bid = (bid_fill * (grid + (buy - p_ask * (buy + sell))[:, None])).argmax(axis=1)
-            p_bid = bid_fill[rows, bid]
-            new_ask = (ask_fill * (grid + (sell - p_bid * (buy + sell))[:, None])).argmax(axis=1)
-            converged = np.array_equal(new_ask, ask)
-            ask = new_ask
-            if converged:
-                break
-        else:
-            raise RuntimeError(f"quotes did not settle at step {i}")
-
-        p_bid, p_ask = bid_fill[rows, bid], ask_fill[rows, ask]
-        value[i] = (
-            after
-            + p_bid * (grid[bid] + buy)
-            + p_ask * (grid[ask] + sell)
-            - p_bid * p_ask * (buy + sell)
-        )
-        best_bid[i], best_ask[i] = bid, ask
-
-    return Solution(value, grid[best_bid], grid[best_ask], p.q_max)
+        bid[i], ask[i], value[i] = best_quotes(after, bid_fill, ask_fill, grid)
+    return Solution(value, bid, ask, p.q_max)

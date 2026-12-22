@@ -32,11 +32,12 @@ def train_one(seed: int) -> tuple[np.ndarray, np.ndarray]:
     """Train one agent and return its quotes for every step and inventory."""
     import jax
 
-    from robust_mm.agents.ppo import PPOConfig, quote_table, train
+    from robust_mm.agents.ppo import PPOConfig, make_policy, quote_table, train
 
     p = MarketParams()
-    params, _ = jax.jit(train, static_argnums=(1, 2))(jax.random.key(seed), p, PPOConfig())
-    return quote_table(params, p)
+    config = PPOConfig()
+    params, _ = jax.jit(train, static_argnums=(1, 2))(jax.random.key(seed), p, config)
+    return quote_table(make_policy(params, p, config), p)
 
 
 def main() -> None:
@@ -55,7 +56,7 @@ def main() -> None:
     rows = []
     for seed, (bid, ask) in enumerate(tables):
 
-        def policy(step, q, bid=bid, ask=ask):
+        def policy(step, q, signal, bid=bid, ask=ask):
             return bid[step, q + p.q_max], ask[step, q + p.q_max]
 
         exact = expected_score(bid, ask, p)
@@ -77,7 +78,7 @@ def main() -> None:
 
     q = np.arange(-5, 6)
     learned = np.stack([bid[0, q + p.q_max] for bid, _ in tables])
-    as_bid, _ = avellaneda_stoikov(0.1, p)(0, q)
+    as_bid, _ = avellaneda_stoikov(0.1, p)(0, q, np.zeros(len(q)))
     fig = plot_learned_quotes(learned, solution.bid_distance[0, q + p.q_max], as_bid, q)
     fig.savefig(figures / "ppo_quotes.png", dpi=160)
 

@@ -6,7 +6,7 @@ from robust_mm.params import MarketParams
 
 
 def constant_quotes(distance):
-    return lambda step, q: (np.full(q.shape, distance), np.full(q.shape, distance))
+    return lambda step, q, signal: (np.full(q.shape, distance), np.full(q.shape, distance))
 
 
 def test_two_steps_match_a_hand_calculation():
@@ -17,6 +17,7 @@ def test_two_steps_match_a_hand_calculation():
         bid=np.array([[0.0], [1.0]]),
         ask=np.array([[1.0], [0.0]]),
         price=np.array([[move], [-move]]),
+        signal=np.zeros((3, 1)),
     )
     ep = simulate(constant_quotes(0.5), p, shocks)
 

@@ -1,5 +1,6 @@
 """Settings of the simulated market, shared by every simulator and solver."""
 
+import math
 from typing import NamedTuple
 
 
@@ -14,10 +15,19 @@ class MarketParams(NamedTuple):
     q_max: int = 50  # largest inventory allowed, long or short
     phi: float = 0.2  # running inventory penalty
     s0: float = 100.0  # starting mid-price
+    # A signal that hints at the next price moves. It has mean 0 and variance 1.
+    signal_drift: float = 0.0  # price drift for each unit of the signal
+    signal_flow: float = 0.0  # how strongly informed traders act on the signal
+    signal_decay: float = 10.0  # how quickly the signal fades, per unit of time
 
     @property
     def horizon(self) -> float:
         return self.n_steps * self.dt
+
+    @property
+    def signal_memory(self) -> float:
+        """Share of the signal that is left after one step."""
+        return math.exp(-self.signal_decay * self.dt)
 
 
 def penalty_from_risk_aversion(gamma: float, sigma: float) -> float:
