@@ -5,7 +5,8 @@ episodes side by side, then improves the policy on them. Episodes all have the s
 length, so nothing is ever cut off part-way.
 """
 
-from typing import NamedTuple
+from collections.abc import Callable
+from typing import Any, NamedTuple
 
 import jax
 import jax.numpy as jnp
@@ -82,14 +83,14 @@ def mlp(layers: list, x: jax.Array) -> jax.Array:
     return x @ weights + bias
 
 
-def init_params(key: jax.Array, config: PPOConfig) -> Params:
+def init_params(key: jax.Array, config: PPOConfig, n_actions: int = 2) -> Params:
     actor_key, critic_key = jax.random.split(key)
     n_inputs, recurrent = len(config.columns), config.memory == "gru"
     hidden = [n_inputs + config.gru_size * recurrent, config.hidden, config.hidden]
     params = Params(
-        actor=init_mlp(actor_key, [*hidden, 2], last_scale=0.01),
+        actor=init_mlp(actor_key, [*hidden, n_actions], last_scale=0.01),
         critic=init_mlp(critic_key, [*hidden, 1], last_scale=1.0),
-        log_std=jnp.full(2, config.initial_log_std),
+        log_std=jnp.full(n_actions, config.initial_log_std),
     )
     if recurrent:
         actor_gru_key, critic_gru_key = jax.random.split(jax.random.fold_in(key, 1))
@@ -198,8 +199,19 @@ def log_prob(mean: jax.Array, log_std: jax.Array, action: jax.Array) -> jax.Arra
     return -(0.5 * z**2 + log_std + 0.5 * jnp.log(2 * jnp.pi)).sum(-1)
 
 
-def rollout(key: jax.Array, params: Params, p: MarketParams, config: PPOConfig) -> Batch:
-    """Play `config.n_envs` complete episodes with the current policy."""
+# Chooses the extra price drift of every episode, from (key, step, observations). It also returns
+# anything it wants to keep, such as what an opponent needs to learn from the step.
+Push = Callable[[jax.Array, jax.Array, jax.Array], tuple[jax.Array, Any]]
+
+
+def no_push(key: jax.Array, step: jax.Array, obs: jax.Array) -> tuple[jax.Array, None]:
+    return jnp.zeros(len(obs)), None
+
+
+def rollout(
+    key: jax.Array, params: Params, p: MarketParams, config: PPOConfig, push: Push = no_push
+) -> tuple[Batch, Any]:
+    """Play `config.n_envs` complete episodes. Returns the batch and what `push` kept."""
 
     def body(carry, key):
         state, memory = carry
@@ -207,11 +219,12 @@ def rollout(key: jax.Array, params: Params, p: MarketParams, config: PPOConfig) 
         obs = jax.vmap(jax_env.observe, (0, None))(state, p)
         memory, inputs, mean, value = act(params, memory, obs, p, config)
         raw = mean + jnp.exp(params.log_std) * jax.random.normal(act_key, mean.shape)
-        state, reward, _, _ = jax.vmap(jax_env.step, (0, 0, 0, None))(
-            jax.random.split(env_key, config.n_envs), state, to_quotes(raw), p
+        drift, kept = push(jax.random.fold_in(key, 1), state.step[0], obs)
+        state, reward, _, _ = jax.vmap(jax_env.step, (0, 0, 0, None, 0))(
+            jax.random.split(env_key, config.n_envs), state, to_quotes(raw), p, drift
         )
         batch = Batch(inputs, raw, log_prob(mean, params.log_std, raw), value, reward)
-        return (state, memory), batch
+        return (state, memory), (batch, kept)
 
     reset_key, steps_key = jax.random.split(key)
     start = jax.vmap(jax_env.reset, (0, None))(jax.random.split(reset_key, config.n_envs), p)
@@ -243,11 +256,17 @@ def loss_fn(params: Params, batch: Batch, adv: jax.Array, target: jax.Array, con
     return policy_loss + config.value_coef * value_loss
 
 
-def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, jax.Array]:
-    """Train from scratch. Returns the final parameters and the mean score of each update.
+class Learner(NamedTuple):
+    params: Params
+    opt_state: Any
+    return_var: jax.Array  # running estimate of the spread of returns
+    count: jax.Array | int
 
-    When compiling this with `jax.jit`, mark `p` and `config` as static arguments.
-    """
+
+def make_learner(
+    n_steps: int, config: PPOConfig
+) -> tuple[Callable[[Params], Learner], Callable[[Learner, Batch, list], Learner]]:
+    """Build the two halves of PPO: starting a learner, and improving it on a batch."""
     n_gradient_steps = config.n_updates * config.n_epochs * config.n_minibatches
     optimiser = optax.chain(
         optax.clip_by_global_norm(config.max_grad_norm),
@@ -256,9 +275,12 @@ def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, j
     # A recurrent network learns from whole episodes, because its memory builds up along them.
     # Other networks can learn from single steps in any order.
     recurrent = config.memory == "gru"
-    n_samples = config.n_envs if recurrent else p.n_steps * config.n_envs
+    n_samples = config.n_envs if recurrent else n_steps * config.n_envs
     if n_samples % config.n_minibatches:
         raise ValueError(f"n_minibatches must divide {n_samples}")
+
+    def start(params: Params) -> Learner:
+        return Learner(params, optimiser.init(params), jnp.array(0.0), 0)
 
     def gradient_step(carry, data):
         params, opt_state = carry
@@ -266,11 +288,8 @@ def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, j
         updates, opt_state = optimiser.update(grads, opt_state)
         return (optax.apply_updates(params, updates), opt_state), None
 
-    def update(carry, key):
-        params, opt_state, return_var, count = carry
-        rollout_key, *epoch_keys = jax.random.split(key, config.n_epochs + 1)
-        batch = rollout(rollout_key, params, p, config)
-        score = batch.reward.sum(0).mean()
+    def improve(learner: Learner, batch: Batch, epoch_keys: list) -> Learner:
+        params, opt_state, return_var, count = learner
 
         # Scale rewards by a running estimate of the spread of returns, so that the critic
         # learns numbers of order one whatever the market's units are.
@@ -292,13 +311,27 @@ def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, j
             return jax.lax.scan(gradient_step, carry, parts)
 
         (params, opt_state), _ = jax.lax.scan(epoch, (params, opt_state), jnp.stack(epoch_keys))
-        return (params, opt_state, return_var, count), score
+        return Learner(params, opt_state, return_var, count)
+
+    return start, improve
+
+
+def train(key: jax.Array, p: MarketParams, config: PPOConfig) -> tuple[Params, jax.Array]:
+    """Train from scratch. Returns the final parameters and the mean score of each update.
+
+    When compiling this with `jax.jit`, mark `p` and `config` as static arguments.
+    """
+    start, improve = make_learner(p.n_steps, config)
+
+    def update(learner, key):
+        rollout_key, *epoch_keys = jax.random.split(key, config.n_epochs + 1)
+        batch, _ = rollout(rollout_key, learner.params, p, config)
+        return improve(learner, batch, epoch_keys), batch.reward.sum(0).mean()
 
     init_key, train_key = jax.random.split(key)
-    params = init_params(init_key, config)
-    carry = (params, optimiser.init(params), jnp.array(0.0), 0)
-    carry, scores = jax.lax.scan(update, carry, jax.random.split(train_key, config.n_updates))
-    return carry[0], scores
+    learner = start(init_params(init_key, config))
+    learner, scores = jax.lax.scan(update, learner, jax.random.split(train_key, config.n_updates))
+    return learner.params, scores
 
 
 def make_policy(params: Params, p: MarketParams, config: PPOConfig) -> Policy:

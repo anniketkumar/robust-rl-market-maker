@@ -25,7 +25,7 @@ HIDDEN = MarketParams(signal_drift=20.0, signal_flow=0.5)
 def test_replaying_a_batch_gives_back_its_actions_and_values(memory):
     config = PPOConfig(n_envs=8, memory=memory)
     params = init_params(jax.random.key(0), config)
-    batch = rollout(jax.random.key(1), params, HIDDEN, config)
+    batch, _ = rollout(jax.random.key(1), params, HIDDEN, config)
     mean, value = replay(params, batch.inputs, config)
     np.testing.assert_allclose(value, batch.value, atol=1e-5)
     z = (batch.raw_action - mean) / jnp.exp(params.log_std)
