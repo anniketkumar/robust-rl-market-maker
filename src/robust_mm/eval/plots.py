@@ -64,3 +64,23 @@ def plot_skew(quotes: dict[str, tuple[np.ndarray, np.ndarray]], q: np.ndarray) -
     ax.legend(frameon=False)
     style_axis(ax)
     return fig
+
+
+def plot_learned_quotes(
+    learned: np.ndarray, optimal: np.ndarray, as_bid: np.ndarray, q: np.ndarray
+) -> Figure:
+    """Bid distance for each inventory: every trained agent against the best possible.
+
+    `learned` is (seeds, inventories). The ask is the mirror image of the bid.
+    """
+    fig, ax = plt.subplots(figsize=(7.5, 4.5), layout="constrained")
+    for i, bid in enumerate(learned):
+        label = "PPO, one line per seed" if i == 0 else None
+        ax.plot(q, bid, color=BLUE, linewidth=1.2, alpha=0.7, label=label)
+    ax.plot(q, optimal, color=INK, linewidth=2, linestyle="--", label="Optimal")
+    ax.plot(q, as_bid, color=ORANGE, linewidth=2, label="Avellaneda-Stoikov")
+    ax.set_xlabel("Inventory", color=MUTED)
+    ax.set_ylabel("Distance of the bid from the mid-price", color=MUTED)
+    ax.legend(frameon=False)
+    style_axis(ax)
+    return fig

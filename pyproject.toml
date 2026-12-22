@@ -12,6 +12,7 @@ dependencies = [
     "jax>=0.10",
     "matplotlib>=3.10",
     "numpy>=2.0",
+    "optax>=0.2",
 ]
 
 [dependency-groups]
