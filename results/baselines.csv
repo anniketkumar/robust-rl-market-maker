@@ -1,0 +1,5 @@
+strategy,mean_pnl,std_pnl,score,score_standard_error,worst_5pct_pnl,mean_abs_inventory,fills_per_episode,spread_capture,inventory_pnl
+Symmetric,60.824,12.697,54.513,0.102,32.898,4.2,82.012,60.806,0.018
+Avellaneda-Stoikov,57.252,6.363,56.805,0.045,44.35,1.065,85.555,57.238,0.014
+GLFT,59.599,7.154,58.538,0.051,44.956,1.794,91.255,59.574,0.025
+Optimal,60.243,7.582,59.181,0.053,44.691,1.786,80.561,60.227,0.015

@@ -7,7 +7,7 @@ from matplotlib.figure import Figure
 from robust_mm.envs.numpy_env import Episodes
 from robust_mm.params import MarketParams
 
-BLUE, ORANGE = "#257de0", "#f47230"
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
 INK, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 
 
@@ -47,4 +47,20 @@ def plot_episode(episodes: Episodes, p: MarketParams, index: int = 0) -> Figure:
     bottom.set_xlabel("Time", color=MUTED)
     for ax in (top, bottom):
         style_axis(ax)
+    return fig
+
+
+def plot_skew(quotes: dict[str, tuple[np.ndarray, np.ndarray]], q: np.ndarray) -> Figure:
+    """How far each strategy moves its quotes against its inventory.
+
+    `quotes` maps a strategy name to its bid and ask distances for each inventory in `q`.
+    """
+    fig, ax = plt.subplots(figsize=(7.5, 4.5), layout="constrained")
+    ax.axhline(0, color=GRID, linewidth=0.8)
+    for (name, (bid, ask)), color in zip(quotes.items(), (ORANGE, AQUA, BLUE), strict=False):
+        ax.plot(q, (bid - ask) / 2, color=color, linewidth=2, label=name)
+    ax.set_xlabel("Inventory", color=MUTED)
+    ax.set_ylabel("Shift of both quotes", color=MUTED)
+    ax.legend(frameon=False)
+    style_axis(ax)
     return fig
