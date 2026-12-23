@@ -78,10 +78,15 @@ def draw_shock(key: jax.Array) -> Shock:
 
 
 def fill_probability(
-    distance: jax.Array, p: MarketParams, pressure: jax.Array, tilt: jax.Array | float = 0.0
+    distance: jax.Array,
+    p: MarketParams,
+    pressure: jax.Array,
+    tilt: jax.Array | float = 0.0,
+    move: jax.Array | float = 0.0,
 ) -> jax.Array:
     """See `numpy_env.fill_probability`."""
     flow = jnp.exp(p.signal_flow * pressure - p.signal_flow**2 / 2 + tilt - jnp.log(jnp.cosh(tilt)))
+    flow = flow * jnp.exp(p.move_flow * move - p.move_flow**2 / 2)
     return 1 - jnp.exp(-p.A * flow * jnp.exp(-p.k * distance) * p.dt)
 
 
@@ -99,8 +104,8 @@ def apply_shock(
     """
     bid_distance, ask_distance = action
     q = state.inventory
-    p_bid = fill_probability(bid_distance, p, -state.signal, -push.tilt)
-    p_ask = fill_probability(ask_distance, p, state.signal, push.tilt)
+    p_bid = fill_probability(bid_distance, p, -state.signal, -push.tilt, -shock.price)
+    p_ask = fill_probability(ask_distance, p, state.signal, push.tilt, shock.price)
     bid_filled = (shock.bid < p_bid) & (q < p.q_max)
     ask_filled = (shock.ask < p_ask) & (q > -p.q_max)
     trade = ask_filled.astype(int) - bid_filled.astype(int)

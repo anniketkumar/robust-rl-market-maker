@@ -1,4 +1,4 @@
-.PHONY: test lint baselines ppo signal memory robust opponents data forecast
+.PHONY: test lint baselines ppo signal memory robust opponents data forecast replay
 
 test:
 	uv run pytest
@@ -39,3 +39,8 @@ data:
 # Trains and scores the forecasts (about six minutes on four cores). Run `make data` first
 forecast:
 	uv run python -m robust_mm.experiments.forecast
+
+# Fits the simulator to real data, trains thirty agents and replays them on real days (about
+# thirty minutes on four cores). Run `make data` first
+replay:
+	uv run python -m robust_mm.experiments.replay

@@ -12,6 +12,9 @@ prices and trades. Trained against an opponent, it stays within about 2 points o
 even against opponents it has never met. Training on random conditions leaves it 12 points or more behind that.
 In real crypto prices there is a small signal of the same kind, and it can be forecast on unseen days.
 
+**On real days** every strategy loses money, even before fees. Training against an opponent still loses less than
+normal training on all 21 unseen days, but correcting the simulator's biggest mistake helps far more.
+
 ## The market
 
 A market maker always offers to buy slightly below the mid-price and to sell slightly above it. It
@@ -277,6 +280,60 @@ mean of 5 seeds. Forecasts for 5 and 10 seconds are weaker, and are in
 The models see only the best bid and ask, not the orders behind them. The network's settings were chosen on
 a separate week between the training and test days.
 
+## Replaying real days
+
+The last test is the hardest: do results from the simulator survive in a real market?
+
+The simulator is fitted to four weeks of Solana futures in the usual way, by measuring how much the price
+moves, how often a quote fills at each distance, and what the forecast is worth. Agents train in it, and are
+then replayed second by second on days that nothing has seen. A quote fills only when a real trade goes
+through its price.
+
+Profit is in bp for each 200 seconds, before fees, trading one unit at a time.
+
+| | Simulator | Real, Dec 2023 | Real, Mar 2024 | Worst 5%, Dec | Fills, Dec |
+|---|---|---|---|---|---|
+| Avellaneda–Stoikov | 132 | -33.5 ± 8.2 | -54.2 ± 34.1 | -167 | 35 |
+| GLFT | 159 | -48.6 ± 12.2 | -71.9 ± 39.7 | -293 | 49 |
+| Near-optimal with signal | 161 | -41.6 ± 11.2 | -62.7 ± 36.6 | -267 | 43 |
+| PPO, standard simulator | 159 | -40.0 ± 12.5 | -57.0 ± 33.9 | -294 | 40 |
+| PPO, random per episode | 156 | -39.1 ± 11.3 | -55.7 ± 34.0 | -260 | 39 |
+| PPO, random persistent | 158 | -38.9 ± 11.7 | -55.6 ± 33.7 | -275 | 39 |
+| PPO, against an opponent | 119 | -32.2 ± 8.3 | -50.5 ± 33.3 | **-172** | 32 |
+| **PPO, corrected simulator** | 71 | **-6.7 ± 7.6** | **-6.8 ± 8.6** | -221 | 6 |
+| **PPO, trained on real days** | 62 | **-6.3 ± 9.2** | **-5.9 ± 8.7** | -247 | 5 |
+
+The ± is a 95% confidence interval across days: 14 in December and 7 in March. PPO rows are the mean of 5
+seeds.
+
+![Simulator against reality](docs/figures/reality.png)
+
+- **Nothing makes money, even before fees.** The simulator promises about 160 bp, and the real market takes
+  about 40. The best agents are the ones that learned to hardly trade.
+- **The reason is adverse selection.** The standard simulator assumes that a fill says nothing about where the
+  price goes in that same second. In reality a sell order fills *because* the price is rising. Within a second
+  each fill close to the mid-price has lost about 0.9 bp.
+- **Training against an opponent helps on real days too.** It loses less than normal training on all 21
+  unseen days, by 7.8 ± 4.6 bp in December and 6.6 ± 3.5 bp in March, and its worst episodes are about 40%
+  less bad. Random conditions helped by only about 1 bp.
+- **The simulator's ranking does not hold.** Among the agents trained in the standard simulator,
+  the one with the lowest simulated profit does best in reality.
+- **Fixing the simulator matters more than any training method.** The corrected version has one extra
+  setting, measured from the same data: orders go with the price move of the same second. An agent trained
+  there loses about as little as one trained on real days.
+
+The correction is rough. As the left figure shows, one number cannot fit every distance: it is too harsh close
+to the mid-price and too kind far away.
+
+An example maker fee of 2 bp for each fill would add about 80 bp to the loss of the standard agent, and about
+12 bp to that of the corrected one.
+
+**What this does not show.** Quotes change once a second and arrive a tenth of a second late, which is slow for
+a real market maker, and a faster one should lose less to moving prices. The replay ignores the queue of other
+orders and any effect the agent would have on the market. It covers one market in one period. Results for
+every day, and for a kinder fill rule, are in [results/replay.csv](results/replay.csv), and the fitted settings
+are in [results/calibration.csv](results/calibration.csv).
+
 ## How the optimum is found
 
 In this market only the inventory and the time left matter, so the best quotes can be found by
@@ -302,6 +359,7 @@ make robust       # trains fifty agents, about fifty minutes on four cores
 make opponents    # trains fifty agents and an opponent for each, about eighty minutes on four cores
 make data         # downloads about 18 GB of market data and keeps 200 MB
 make forecast     # trains and scores the forecasts, about six minutes (run make data first)
+make replay       # trains thirty agents and replays them on real days, about thirty minutes (run make data first)
 ```
 
 ## References
