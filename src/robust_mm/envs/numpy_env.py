@@ -102,15 +102,18 @@ def fill_probability(
     p: MarketParams,
     pressure: np.ndarray | float = 0.0,
     tilt: np.ndarray | float = 0.0,
+    move: np.ndarray | float = 0.0,
 ) -> np.ndarray:
     """Chance that a quote fills in one step.
 
     `pressure` is the signal for the ask and minus the signal for the bid. The second term
     keeps the average number of orders the same however strongly traders follow the signal.
     `tilt` also has opposite signs on the two sides. It moves orders from one side to the other
-    and cannot create new ones.
+    and cannot create new ones. `move` is the random part of the price move in the same step, as
+    a standard normal, again with opposite signs on the two sides.
     """
     flow = np.exp(p.signal_flow * pressure - p.signal_flow**2 / 2 + tilt - np.log(np.cosh(tilt)))
+    flow = flow * np.exp(p.move_flow * move - p.move_flow**2 / 2)
     return 1.0 - np.exp(-p.A * flow * np.exp(-p.k * distance) * p.dt)
 
 
@@ -142,11 +145,12 @@ def simulate(
         bid_distance[i], ask_distance[i] = policy(view)
         extra_drift, tilt = Push() if push is None else push(view)
         bid_filled[i] = (
-            shocks.bid[i] < fill_probability(bid_distance[i], p, -signal[i], -tilt)
+            shocks.bid[i]
+            < fill_probability(bid_distance[i], p, -signal[i], -tilt, -shocks.price[i])
         ) & (q < p.q_max)
-        ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p, signal[i], tilt)) & (
-            q > -p.q_max
-        )
+        ask_filled[i] = (
+            shocks.ask[i] < fill_probability(ask_distance[i], p, signal[i], tilt, shocks.price[i])
+        ) & (q > -p.q_max)
         last_trade = ask_filled[i].astype(int) - bid_filled[i].astype(int)
         inventory[i + 1] = q - last_trade
         drift = (p.signal_drift * signal[i] + extra_drift) * p.dt

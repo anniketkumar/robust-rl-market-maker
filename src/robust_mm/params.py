@@ -20,6 +20,10 @@ class MarketParams(NamedTuple):
     signal_flow: float = 0.0  # how strongly informed traders act on the signal
     signal_decay: float = 10.0  # how quickly the signal fades, per unit of time
 
+    # Orders that go with the price move of the same step: when the price jumps up, more buyers
+    # reach the ask. The solvers do not know about this one.
+    move_flow: float = 0.0
+
     @property
     def horizon(self) -> float:
         return self.n_steps * self.dt
