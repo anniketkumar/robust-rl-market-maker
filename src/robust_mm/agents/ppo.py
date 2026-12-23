@@ -14,7 +14,7 @@ import numpy as np
 import optax
 
 from robust_mm.envs import jax_env
-from robust_mm.envs.numpy_env import Policy, View
+from robust_mm.envs.numpy_env import Policy, Push, View
 from robust_mm.params import MarketParams
 
 MAX_DISTANCE = 3.0
@@ -34,6 +34,7 @@ class PPOConfig(NamedTuple):
     hidden: int = 64
     initial_log_std: float = -1.0
     sees_signal: bool = False
+    sees_budget: bool = False  # only for an opponent, see `robust.py`
     # How the agent uses the past, meaning earlier price moves and trades:
     #   "none"      it only sees the present
     #   "averages"  it sees a running average of each, a feature chosen by hand
@@ -43,8 +44,16 @@ class PPOConfig(NamedTuple):
 
     @property
     def columns(self) -> list[int]:
-        """Which observations the networks get. See `jax_env.observe`."""
-        return [0, 1] + [2] * self.sees_signal + [3, 4] * (self.memory != "none")
+        """Which observations the networks get. See `jax_env.observe`.
+
+        An opponent has one more, number 5: the share of its budget that is left.
+        """
+        return (
+            [0, 1]
+            + [2] * self.sees_signal
+            + [5] * self.sees_budget
+            + [3, 4] * (self.memory != "none")
+        )
 
 
 class Params(NamedTuple):
@@ -178,8 +187,9 @@ def network_input(obs: jax.Array, p: MarketParams, config: PPOConfig) -> jax.Arr
 
     Inventory is usually a few units, far less than `q_max`.
     """
-    scale = jnp.array([p.q_max / 5.0, 2.0, 1.0, 1.0, 1.0])
-    scaled = obs * scale - jnp.array([0.0, 1.0, 0.0, 0.0, 0.0])
+    n = obs.shape[-1]
+    scale = jnp.array([p.q_max / 5.0, 2.0, 1.0, 1.0, 1.0, 2.0])[:n]
+    scaled = obs * scale - jnp.array([0.0, 1.0, 0.0, 0.0, 0.0, 1.0])[:n]
     return scaled[..., jnp.array(config.columns)]
 
 
@@ -199,36 +209,47 @@ def log_prob(mean: jax.Array, log_std: jax.Array, action: jax.Array) -> jax.Arra
     return -(0.5 * z**2 + log_std + 0.5 * jnp.log(2 * jnp.pi)).sum(-1)
 
 
-# Chooses the extra price drift of every episode, from (key, step, observations). It also returns
-# anything it wants to keep, such as what an opponent needs to learn from the step.
-Push = Callable[[jax.Array, jax.Array, jax.Array], tuple[jax.Array, Any]]
+class Pusher(NamedTuple):
+    """What pushes the market around during training.
+
+    `push` maps (state, key, step, observations) to (new state, push, record). The state starts
+    as `start`. The record is anything it wants to keep, such as what an opponent learns from.
+    """
+
+    start: Any
+    push: Callable[[Any, jax.Array, jax.Array, jax.Array], tuple[Any, Push, Any]]
 
 
-def no_push(key: jax.Array, step: jax.Array, obs: jax.Array) -> tuple[jax.Array, None]:
-    return jnp.zeros(len(obs)), None
+def _no_push(state, key, step, obs):
+    return state, Push(jnp.zeros(len(obs)), jnp.zeros(len(obs))), None
+
+
+NOBODY = Pusher(None, _no_push)
 
 
 def rollout(
-    key: jax.Array, params: Params, p: MarketParams, config: PPOConfig, push: Push = no_push
+    key: jax.Array, params: Params, p: MarketParams, config: PPOConfig, pusher: Pusher = NOBODY
 ) -> tuple[Batch, Any]:
-    """Play `config.n_envs` complete episodes. Returns the batch and what `push` kept."""
+    """Play `config.n_envs` complete episodes. Returns the batch and what `pusher` kept."""
 
     def body(carry, key):
-        state, memory = carry
+        state, memory, pusher_state = carry
         act_key, env_key = jax.random.split(key)
         obs = jax.vmap(jax_env.observe, (0, None))(state, p)
         memory, inputs, mean, value = act(params, memory, obs, p, config)
         raw = mean + jnp.exp(params.log_std) * jax.random.normal(act_key, mean.shape)
-        drift, kept = push(jax.random.fold_in(key, 1), state.step[0], obs)
+        pusher_state, push, kept = pusher.push(
+            pusher_state, jax.random.fold_in(key, 1), state.step[0], obs
+        )
         state, reward, _, _ = jax.vmap(jax_env.step, (0, 0, 0, None, 0))(
-            jax.random.split(env_key, config.n_envs), state, to_quotes(raw), p, drift
+            jax.random.split(env_key, config.n_envs), state, to_quotes(raw), p, push
         )
         batch = Batch(inputs, raw, log_prob(mean, params.log_std, raw), value, reward)
-        return (state, memory), (batch, kept)
+        return (state, memory, pusher_state), (batch, kept)
 
     reset_key, steps_key = jax.random.split(key)
     start = jax.vmap(jax_env.reset, (0, None))(jax.random.split(reset_key, config.n_envs), p)
-    carry = (start, empty_memory(config.n_envs, config))
+    carry = (start, empty_memory(config.n_envs, config), pusher.start)
     return jax.lax.scan(body, carry, jax.random.split(steps_key, p.n_steps))[1]
 
 

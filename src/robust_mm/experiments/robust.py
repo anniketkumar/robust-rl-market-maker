@@ -17,10 +17,11 @@ matplotlib.use("Agg")
 import numpy as np
 
 from robust_mm.baselines.quotes import avellaneda_stoikov, glft
-from robust_mm.envs.numpy_env import Policy, View, draw_shocks, simulate
+from robust_mm.envs.numpy_env import Policy, Push, View, draw_shocks, simulate
 from robust_mm.eval.metrics import summarise
 from robust_mm.eval.plots import plot_worst_case
 from robust_mm.params import MarketParams
+from robust_mm.solver.attack import Attack
 from robust_mm.solver.evaluate import expected_score, worst_case_score
 from robust_mm.solver.optimal import solve
 from robust_mm.solver.worst_case import solve_worst_case
@@ -59,7 +60,7 @@ def evaluate(name: str, limit: float | str, seed: int | str, bid, ask, opponent=
         return bid[view.step, column], ask[view.step, column]
 
     for a in (0.0, FIGURE_LIMIT):
-        episodes = simulate(policy, p, shocks, lambda v, a=a: -a * np.sign(v.inventory))
+        episodes = simulate(policy, p, shocks, lambda v, a=a: Push(-a * np.sign(v.inventory)))
         row[f"worst_5pct_pnl_{a:g}"] = summarise(episodes)["worst_5pct_pnl"]
     # How well the trained opponent does. It can at best match the worst attack.
     row["score_vs_trained_opponent"] = (
@@ -81,7 +82,7 @@ def train_and_evaluate(job: tuple[str, float, int]) -> dict:
         params, _ = jax.jit(train, static_argnums=(1, 2))(key, p, config)
     else:
         run = jax.jit(train_robust, static_argnums=(1, 2, 3, 4))
-        params, opponent_params, _ = run(key, p, config, condition, limit)
+        params, opponent_params, _ = run(key, p, config, condition, Attack(limit))
         if condition == "adversarial":
             opponent = np.asarray(opponent_table(opponent_params, p), dtype=float)
     bid, ask = quote_table(make_policy(params, p, config), p)
