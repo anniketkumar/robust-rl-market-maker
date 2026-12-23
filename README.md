@@ -8,8 +8,8 @@ domain randomisation, and what does it cost in normal conditions?
 
 **So far:** a PPO agent that starts from nothing and learns to score within 0.4% of the best possible
 policy, learns to trade on a price signal when there is one, and partly works out a hidden signal from past
-prices and trades. When something pushes the price against it, training against an opponent brings it close
-to the best possible defence, while training on random conditions does not help.
+prices and trades. Trained against an opponent, it stays within about 2 points of the best possible score
+even against opponents it has never met. Training on random conditions leaves it 12 points or more behind that.
 
 ## The market
 
@@ -166,7 +166,7 @@ worst seed to the best.*
 
 - **Training against an opponent works.** Under an attack of 10 it adds about 6 points over normal
   training, and lands within 0.3 of the best possible defence.
-- **Random conditions did not help.** These agents score the same as with normal training, at every limit
+- **Random conditions did not help here.** These agents score the same as with normal training, at every limit
   tried. A random drift is as likely to help as to hurt, so on average it gives an agent without memory
   almost no reason to hold less inventory.
 - **Safety has a price.** The opponent-trained agent gives up about 2.5 points when nobody attacks. It is
@@ -180,10 +180,65 @@ A stronger opponent in training buys more protection and costs more in calm mark
 | 10 | 56.5 ± 0.2 | 52.8 ± 0.1 | 49.0 ± 0.1 | 41.6 ± 0.2 | 36.4 ± 0.2 |
 | 20 | 54.2 ± 0.3 | 51.5 ± 0.2 | 48.7 ± 0.1 | 43.3 ± 0.1 | 36.7 ± 0.1 |
 
-**What this does not show.** The attack only moves the price, and the opponent sees the inventory, which a
-real one would not. The agents have no memory, so they cannot notice a lasting drift and react to it.
-Random conditions may do better for agents that can. Every run is in
-[results/robust.csv](results/robust.csv).
+Every run is in [results/robust.csv](results/robust.csv). In this test the attack only moves the price, and
+the agents cannot remember the past. The next test changes both.
+
+## Opponents the agent has never met
+
+This opponent is smarter, and it has to choose its moments:
+
+- It can also **tilt the orders**, so that customers sell to the agent just before the price falls. That is
+  what informed traders do.
+- It has a **budget**: enough to push the price at full strength for half of the episode. That is as much
+  as the random conditions use on average.
+- It remembers recent price moves and trades. Half of the agents do too, through the running averages from
+  the section above.
+
+Each finished agent then faces 13 opponents it did not train with: a new one trained from scratch against
+it, nine trained against the other agents, and three attacks planned by dynamic programming. The table
+shows its score against the most harmful of them.
+
+| Trained on | Memory | No attack | Random conditions | Most harmful opponent |
+|---|---|---|---|---|
+| Normal conditions | no | 59.0 ± 0.1 | 57.7 ± 0.1 | 10.2 ± 6.9 |
+| Normal conditions | yes | 58.9 ± 0.1 | 57.6 ± 0.2 | 11.0 ± 5.2 |
+| Random per episode | no | 58.6 ± 0.1 | 57.4 ± 0.1 | 27.8 ± 1.4 |
+| Random per episode | yes | 58.0 ± 0.2 | 57.6 ± 0.2 | 13.3 ± 9.3 |
+| Random persistent | no | 59.0 ± 0.1 | 57.7 ± 0.1 | 15.2 ± 2.1 |
+| Random persistent | yes | 58.7 ± 0.2 | 57.9 ± 0.1 | 17.6 ± 7.5 |
+| **An opponent** | no | 54.6 ± 0.4 | 53.3 ± 0.5 | **39.8 ± 0.4** |
+| **An opponent** | yes | 54.8 ± 0.5 | 53.7 ± 0.5 | **39.5 ± 0.3** |
+| An opponent and its past versions | no | 55.5 ± 0.4 | 54.2 ± 0.5 | 39.2 ± 0.8 |
+| An opponent and its past versions | yes | 55.7 ± 0.3 | 54.7 ± 0.3 | 38.8 ± 0.4 |
+| *Avellaneda–Stoikov* | no | 56.8 | 55.4 | 33.5 |
+| *GLFT* | no | 58.5 | 57.1 | 12.7 |
+| *Best possible against the opponent* | | | | 40.8 |
+
+PPO rows are the mean of 5 seeds with a 95% confidence interval. The last row is an upper limit for any
+market maker, found by trying every pair of quotes against every attack.
+
+![Score against the most harmful opponent](docs/figures/toughness.png)
+
+*Small dots are single seeds.*
+
+- **The toughness carries over.** Agents trained against one opponent stay within about 2 points of the
+  best possible score against opponents they never met.
+- **Random conditions help in one case.** Holding one random push for a whole episode raises the worst score
+  from 10 to 28 for agents without memory. That is still 12 points behind training against an opponent.
+- **Memory did not make agents tougher.** With random pushes for a whole episode it wiped out most of the
+  gain, from 28 to 13. A likely reason is that these agents rely on the recent past to spot danger, and hold
+  more inventory when it looks quiet. This was not tested directly.
+- **Safety costs more here.** The opponent-trained agents give up about 4.5 points in calm markets. Adding
+  past versions of the opponent lowers that to about 3.5, for slightly less protection.
+- **Learned opponents alone would hide the problem.** Against a new learned opponent, normal agents without
+  memory score 17. The planned attack brings them to 10. Fragile agents look safer than they are if the
+  test opponent is weak.
+
+**What this does not show.** The opponent sees the inventory, which a real one would not, so this is a
+worst case. For agents with memory the most harmful attack cannot be worked out exactly, so their true
+worst score may be lower than the table says. Memory here means running averages. A recurrent network was
+not tested in this experiment. Every run, with the score against each opponent, is in
+[results/opponents.csv](results/opponents.csv).
 
 ## How the optimum is found
 
@@ -193,7 +248,9 @@ gives an exact yardstick for a learned agent. The tests check it against a searc
 quotes, and against simulation. With a signal the same method runs on a grid of signal values
 ([solver/signal.py](src/robust_mm/solver/signal.py)), so that reference is very close to the best but not
 exact. The best defence against an attack comes from the same method, with the worst drift taken off at
-every step ([solver/worst_case.py](src/robust_mm/solver/worst_case.py)).
+every step ([solver/worst_case.py](src/robust_mm/solver/worst_case.py)). For the opponent with a budget, the
+budget that is left becomes one more thing to keep track of
+([solver/attack.py](src/robust_mm/solver/attack.py)).
 
 ## Run it
 
@@ -205,6 +262,7 @@ make ppo          # trains five agents, about five minutes on four cores
 make signal       # trains forty agents, about thirty minutes on four cores
 make memory       # trains thirty agents, about an hour on four cores (run make signal first)
 make robust       # trains fifty agents, about fifty minutes on four cores
+make opponents    # trains fifty agents and an opponent for each, about eighty minutes on four cores
 ```
 
 ## References
