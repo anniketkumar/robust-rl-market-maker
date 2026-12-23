@@ -4,6 +4,7 @@ from collections.abc import Sequence
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.animation import FuncAnimation
 from matplotlib.figure import Figure
 
 from robust_mm.envs.numpy_env import Episodes
@@ -257,3 +258,120 @@ def plot_reality(earned: dict[str, np.ndarray], profits: dict[str, tuple[float, 
     right.grid(axis="y", visible=False)
     right.grid(axis="x", color=GRID, linewidth=0.8)
     return fig
+
+
+def plot_tradeoff(
+    curve: np.ndarray,
+    factors: Sequence[float],
+    penalties: dict[float, np.ndarray],
+    trained: dict[str, np.ndarray],
+    best: float,
+) -> Figure:
+    """Score in calm markets against the score under the worst attack.
+
+    `curve` is (penalties, 2) for the exact best policy of each penalty in `factors`. The other
+    arrays are (seeds, 2): agents trained with each penalty, and under each training condition.
+    """
+    fig, ax = plt.subplots(figsize=(7.5, 4.8), layout="constrained")
+    ax.axhline(best, color=INK, linestyle="--", linewidth=1.5, label="Best possible under attack")
+    ax.plot(*curve.T, color=MUTED, linewidth=1.5, label="Exact optimum for each penalty")
+    for factor, (calm, worst) in zip(factors, curve, strict=True):
+        if factor in penalties and worst > 0:
+            ax.annotate(
+                f"x{factor:g}",
+                (calm, worst),
+                xytext=(8, 4) if worst < best - 5 else (0, 14),  # beside the drop, above the top
+                textcoords="offset points",
+                color=MUTED,
+                fontsize=9,
+            )
+    dots = np.concatenate(list(penalties.values()))
+    ax.scatter(*dots.T, s=22, color=MUTED, alpha=0.6, linewidth=0, label="PPO, changed penalty")
+    colors = (BLUE, AQUA, "#f2a600", "#ec4647", "#8a5cd6")
+    for (name, x), color in zip(trained.items(), colors, strict=True):
+        ax.scatter(*x.T, s=40, color=color, label=f"PPO, {name[0].lower()}{name[1:]}", zorder=3)
+    ax.set_ylim(0, best + 4)
+    ax.set_xlabel("Score in calm markets", color=MUTED)
+    ax.set_ylabel("Score under the worst attack", color=MUTED)
+    ax.legend(frameon=False, loc="lower left", fontsize=9)
+    style_axis(ax)
+    return fig
+
+
+def animate_episodes(
+    episodes: dict[str, Episodes], p: MarketParams, index: int, stride: int = 2, hold: int = 30
+) -> FuncAnimation:
+    """The same episode for several strategies, side by side.
+
+    Each column shows the price with both quotes and every fill, the inventory and the score so
+    far. `hold` extra frames at the end leave time to read the result.
+    """
+    time = np.arange(p.n_steps + 1)
+    fig, axes = plt.subplots(
+        3,
+        len(episodes),
+        figsize=(11, 6.2),
+        sharex=True,
+        sharey="row",
+        squeeze=False,
+        height_ratios=[3, 1.2, 1.2],
+        layout="constrained",
+    )
+    columns = []
+    for (name, e), (top, middle, bottom) in zip(episodes.items(), axes.T, strict=True):
+        mid = e.mid[:, index]
+        data = {
+            "mid": mid,
+            "bid": mid[:-1] - e.bid_distance[:, index],
+            "ask": mid[:-1] + e.ask_distance[:, index],
+            "bought": e.bid_filled[:, index],
+            "sold": e.ask_filled[:, index],
+            "inventory": e.inventory[:, index],
+        }
+        earned = (e.spread_capture + e.inventory_pnl - e.penalty)[:, index]
+        data["score"] = np.concatenate([[0], np.cumsum(earned)])
+        top.set_title(name, color=INK, fontsize=12)
+        lines = {
+            "mid": top.plot([], [], color=INK, linewidth=1.5, label="Price")[0],
+            "bid": top.plot([], [], color=BLUE, linewidth=0.8, alpha=0.6)[0],
+            "ask": top.plot([], [], color=ORANGE, linewidth=0.8, alpha=0.6)[0],
+            "bought": top.plot([], [], "^", color=BLUE, markersize=5, label="Bought")[0],
+            "sold": top.plot([], [], "v", color=ORANGE, markersize=5, label="Sold")[0],
+            "inventory": middle.plot([], [], color=INK, linewidth=1.5, drawstyle="steps-post")[0],
+            "score": bottom.plot([], [], color=INK, linewidth=1.5)[0],
+        }
+        label = bottom.text(0.02, 0.85, "", transform=bottom.transAxes, va="top", color=INK)
+        for ax in (middle, bottom):
+            ax.axhline(0, color=MUTED, linewidth=0.8)
+        for ax in (top, middle, bottom):
+            style_axis(ax)
+        columns.append((data, lines, label))
+
+    def limits(*names: str) -> tuple[float, float]:
+        values = np.concatenate([data[name] for data, _, _ in columns for name in names])
+        margin = 0.06 * (np.ptp(values) + 1e-9)
+        return values.min() - margin, values.max() + margin
+
+    axes[0, 0].set(xlim=(0, p.n_steps), ylim=limits("bid", "ask", "mid"))
+    axes[1, 0].set_ylim(limits("inventory"))
+    axes[2, 0].set_ylim(limits("score"))
+    for ax, text in zip(axes[:, 0], ("Price", "Inventory", "Score so far"), strict=True):
+        ax.set_ylabel(text, color=MUTED)
+    for ax in axes[-1]:
+        ax.set_xlabel("Step", color=MUTED)
+    axes[0, 0].legend(frameon=False, loc="upper left", ncols=3, fontsize=9)
+
+    def draw(frame: int) -> None:
+        now = min((frame + 1) * stride, p.n_steps)
+        for data, lines, label in columns:
+            for name in ("mid", "inventory", "score"):
+                lines[name].set_data(time[: now + 1], data[name][: now + 1])
+            for name in ("bid", "ask"):
+                lines[name].set_data(time[:now], data[name][:now])
+            for name, quote in (("bought", "bid"), ("sold", "ask")):
+                filled = np.flatnonzero(data[name][:now])
+                lines[name].set_data(filled, data[quote][filled])
+            label.set_text(f"{data['score'][now]:.0f}")
+
+    n_frames = -(-p.n_steps // stride) + hold
+    return FuncAnimation(fig, draw, frames=n_frames)
