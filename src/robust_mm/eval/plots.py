@@ -195,3 +195,32 @@ def plot_toughness(
     ax.grid(axis="y", visible=False)
     ax.grid(axis="x", color=GRID, linewidth=0.8)
     return fig
+
+
+def plot_forecast(points: dict[str, np.ndarray], days: dict[str, list[np.ndarray]]) -> Figure:
+    """Left: actual moves against forecast ones. Right: how much is explained on each unseen day.
+
+    `points` maps each market to (groups, 2) forecast and actual moves. `days` maps each model to
+    its test days and its later days.
+    """
+    fig, (left, right) = plt.subplots(1, 2, figsize=(9.5, 4), layout="constrained")
+    names = {"SOLUSDT": "Solana", "BTCUSDT": "Bitcoin"}
+    edge = max(np.abs(p[:, 0]).max() for p in points.values()) * 1.05
+    left.plot([-edge, edge], [-edge, edge], color=INK, linestyle="--", linewidth=1, label="Perfect")
+    for (market, p), color in zip(points.items(), (BLUE, "#ec4647"), strict=True):
+        left.scatter(*p.T, s=28, color=color, label=names[market], zorder=3)
+    left.set_xlabel("Forecast move over 1 second (bp)", color=MUTED)
+    left.set_ylabel("Actual move (bp)", color=MUTED)
+
+    for (model, (test, later)), color in zip(days.items(), (AQUA, BLUE, "#ec4647"), strict=True):
+        x = np.arange(len(test) + len(later)) + 1.0
+        x[len(test) :] += 1.5  # the later week is three months on
+        right.plot(x[: len(test)], test, "o-", color=color, markersize=4, label=model)
+        right.plot(x[len(test) :], later, "o-", color=color, markersize=4)
+    right.set_xticks([7.5, 19.5], ["6 to 19 December 2023", "18 to 24 March 2024"])
+    right.set_ylabel("Solana moves explained (%)", color=MUTED)
+    right.set_ylim(bottom=min(0, right.get_ylim()[0]))
+    for ax in (left, right):
+        ax.legend(frameon=False)
+        style_axis(ax)
+    return fig

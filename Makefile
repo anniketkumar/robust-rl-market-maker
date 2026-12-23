@@ -1,4 +1,4 @@
-.PHONY: test lint baselines ppo signal memory robust opponents
+.PHONY: test lint baselines ppo signal memory robust opponents data forecast
 
 test:
 	uv run pytest
@@ -31,3 +31,11 @@ robust:
 # results/opponents.csv
 opponents:
 	uv run python -m robust_mm.experiments.opponents
+
+# Downloads 56 days of two markets (about 18 GB) and keeps one row per second (about 200 MB)
+data:
+	uv run python -m robust_mm.experiments.download
+
+# Trains and scores the forecasts (about six minutes on four cores). Run `make data` first
+forecast:
+	uv run python -m robust_mm.experiments.forecast
