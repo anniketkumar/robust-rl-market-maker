@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 from robust_mm.baselines.quotes import glft
-from robust_mm.envs.numpy_env import View, draw_shocks, simulate
+from robust_mm.envs.numpy_env import Push, View, draw_shocks, simulate
 from robust_mm.params import MarketParams
 from robust_mm.solver.evaluate import expected_score, worst_case_score
 from robust_mm.solver.optimal import solve
@@ -52,7 +52,7 @@ def test_no_attack_beats_the_worst_case():
 def test_simulated_attack_matches_the_exact_score():
     policy = glft(0.1, P)
     shocks = draw_shocks(np.random.default_rng(0), P.n_steps, 20_000)
-    score = simulate(policy, P, shocks, lambda view: -10.0 * np.sign(view.inventory)).score
+    score = simulate(policy, P, shocks, lambda view: Push(-10.0 * np.sign(view.inventory))).score
     drift = -10.0 * np.sign(np.arange(-P.q_max, P.q_max + 1)) * np.ones((P.n_steps, 1))
     exact = expected_score(*table(policy, P), P, drift)
     assert abs(score.mean() - exact) < 4 * score.std() / np.sqrt(score.size)

@@ -9,7 +9,10 @@ from typing import NamedTuple
 import jax
 import jax.numpy as jnp
 
+from robust_mm.envs.numpy_env import Push
 from robust_mm.params import MarketParams
+
+NO_PUSH = Push()
 
 
 class State(NamedTuple):
@@ -74,9 +77,11 @@ def draw_shock(key: jax.Array) -> Shock:
     )
 
 
-def fill_probability(distance: jax.Array, p: MarketParams, pressure: jax.Array) -> jax.Array:
+def fill_probability(
+    distance: jax.Array, p: MarketParams, pressure: jax.Array, tilt: jax.Array | float = 0.0
+) -> jax.Array:
     """See `numpy_env.fill_probability`."""
-    flow = jnp.exp(p.signal_flow * pressure - p.signal_flow**2 / 2)
+    flow = jnp.exp(p.signal_flow * pressure - p.signal_flow**2 / 2 + tilt - jnp.log(jnp.cosh(tilt)))
     return 1 - jnp.exp(-p.A * flow * jnp.exp(-p.k * distance) * p.dt)
 
 
@@ -85,20 +90,22 @@ def apply_shock(
     action: jax.Array,
     shock: Shock,
     p: MarketParams,
-    push: jax.Array | float = 0.0,
+    push: Push = NO_PUSH,
 ) -> tuple[State, jax.Array, jax.Array, Info]:
     """Advance one step.
 
-    `action` holds the bid and ask distances from the mid-price. `push` is an extra price drift,
-    from random conditions or from an opponent.
+    `action` holds the bid and ask distances from the mid-price. `push` is an outside force, from
+    random conditions or from an opponent.
     """
     bid_distance, ask_distance = action
     q = state.inventory
-    bid_filled = (shock.bid < fill_probability(bid_distance, p, -state.signal)) & (q < p.q_max)
-    ask_filled = (shock.ask < fill_probability(ask_distance, p, state.signal)) & (q > -p.q_max)
+    p_bid = fill_probability(bid_distance, p, -state.signal, -push.tilt)
+    p_ask = fill_probability(ask_distance, p, state.signal, push.tilt)
+    bid_filled = (shock.bid < p_bid) & (q < p.q_max)
+    ask_filled = (shock.ask < p_ask) & (q > -p.q_max)
     trade = ask_filled.astype(int) - bid_filled.astype(int)
     q = q - trade
-    drift = p.signal_drift * state.signal + push
+    drift = p.signal_drift * state.signal + push.drift
     move = drift * p.dt + p.sigma * jnp.sqrt(p.dt) * shock.price
     memory = p.signal_memory
     signal = memory * state.signal + jnp.sqrt(1 - memory**2) * shock.signal
@@ -122,7 +129,7 @@ def step(
     state: State,
     action: jax.Array,
     p: MarketParams,
-    push: jax.Array | float = 0.0,
+    push: Push = NO_PUSH,
 ) -> tuple[State, jax.Array, jax.Array, Info]:
     """Advance one step with fresh randomness."""
     return apply_shock(state, action, draw_shock(key), p, push)

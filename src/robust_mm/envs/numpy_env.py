@@ -37,10 +37,18 @@ class View(NamedTuple):
 # earlier views, but must start afresh at step 0.
 Policy = Callable[[View], tuple[np.ndarray, np.ndarray]]
 
-# Returns an extra price drift for every episode, chosen before the fills are known. This is how
-# random conditions and opponents act on the market. They see the inventory, which a real
-# opponent would not, so they are a worst case.
-Push = Callable[[View], np.ndarray]
+
+class Push(NamedTuple):
+    """An outside force on the market during one step, for every episode."""
+
+    drift: np.ndarray | float = 0.0  # extra price drift
+    tilt: np.ndarray | float = 0.0  # moves orders to the ask if positive, to the bid if negative
+
+
+# Chooses the push before the fills are known. This is how random conditions and opponents act
+# on the market. They see the inventory, which a real opponent would not, so they are a worst
+# case. Like a policy, it may remember the past if it starts afresh at step 0.
+Pusher = Callable[[View], Push]
 
 
 @dataclass(frozen=True)
@@ -90,18 +98,25 @@ def draw_shocks(rng: np.random.Generator, n_steps: int, n_episodes: int) -> Shoc
 
 
 def fill_probability(
-    distance: np.ndarray, p: MarketParams, pressure: np.ndarray | float = 0.0
+    distance: np.ndarray,
+    p: MarketParams,
+    pressure: np.ndarray | float = 0.0,
+    tilt: np.ndarray | float = 0.0,
 ) -> np.ndarray:
     """Chance that a quote fills in one step.
 
-    `pressure` is the signal for the ask and minus the signal for the bid. The last term
+    `pressure` is the signal for the ask and minus the signal for the bid. The second term
     keeps the average number of orders the same however strongly traders follow the signal.
+    `tilt` also has opposite signs on the two sides. It moves orders from one side to the other
+    and cannot create new ones.
     """
-    flow = np.exp(p.signal_flow * pressure - p.signal_flow**2 / 2)
+    flow = np.exp(p.signal_flow * pressure - p.signal_flow**2 / 2 + tilt - np.log(np.cosh(tilt)))
     return 1.0 - np.exp(-p.A * flow * np.exp(-p.k * distance) * p.dt)
 
 
-def simulate(policy: Policy, p: MarketParams, shocks: Shocks, push: Push | None = None) -> Episodes:
+def simulate(
+    policy: Policy, p: MarketParams, shocks: Shocks, push: Pusher | None = None
+) -> Episodes:
     """Run one episode for each column of `shocks`.
 
     Using the same shocks for two policies makes their comparison much less noisy.
@@ -125,11 +140,11 @@ def simulate(policy: Policy, p: MarketParams, shocks: Shocks, push: Push | None 
         q = inventory[i]
         view = View(i, q, signal[i], last_move, last_trade)
         bid_distance[i], ask_distance[i] = policy(view)
-        extra_drift = 0.0 if push is None else push(view)
-        bid_filled[i] = (shocks.bid[i] < fill_probability(bid_distance[i], p, -signal[i])) & (
-            q < p.q_max
-        )
-        ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p, signal[i])) & (
+        extra_drift, tilt = Push() if push is None else push(view)
+        bid_filled[i] = (
+            shocks.bid[i] < fill_probability(bid_distance[i], p, -signal[i], -tilt)
+        ) & (q < p.q_max)
+        ask_filled[i] = (shocks.ask[i] < fill_probability(ask_distance[i], p, signal[i], tilt)) & (
             q > -p.q_max
         )
         last_trade = ask_filled[i].astype(int) - bid_filled[i].astype(int)
