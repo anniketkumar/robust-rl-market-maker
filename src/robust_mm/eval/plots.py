@@ -224,3 +224,36 @@ def plot_forecast(points: dict[str, np.ndarray], days: dict[str, list[np.ndarray
         ax.legend(frameon=False)
         style_axis(ax)
     return fig
+
+
+def plot_reality(earned: dict[str, np.ndarray], profits: dict[str, tuple[float, float]]) -> Figure:
+    """Left: what a fill earns at each distance. Right: profit in the simulator and on real days.
+
+    `earned` maps each source to (distances, 2). `profits` maps each strategy to its profit in the
+    standard simulator and on the test days.
+    """
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10.5, 4.4), layout="constrained")
+    distance = earned["earned"][:, 0]
+    left.plot(distance, distance, color=BLUE, linewidth=2, label="Standard simulator")
+    corrected = earned["earned in corrected simulator"]
+    left.plot(*corrected.T, color=AQUA, linewidth=2, label="Corrected simulator")
+    left.plot(*earned["earned"].T, "o-", color="#ec4647", linewidth=2, label="Real market")
+    left.axhline(0, color=MUTED, linewidth=0.8)
+    left.set_xlabel("Distance of the quote from the mid-price (bp)", color=MUTED)
+    left.set_ylabel("Earned for each fill after one second (bp)", color=MUTED)
+    left.legend(frameon=False)
+    style_axis(left)
+
+    rows = np.arange(len(profits))[::-1]
+    simulated, real = np.array(list(profits.values())).T
+    right.hlines(rows, real, simulated, color=GRID, linewidth=2)
+    right.scatter(simulated, rows, s=50, color=BLUE, label="Standard simulator", zorder=3)
+    right.scatter(real, rows, s=50, color="#ec4647", label="Real days, never seen", zorder=3)
+    right.axvline(0, color=MUTED, linewidth=0.8)
+    right.set_yticks(rows, list(profits))
+    right.set_xlabel("Profit before fees (bp for each 200 seconds)", color=MUTED)
+    right.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1), ncol=2)
+    style_axis(right)
+    right.grid(axis="y", visible=False)
+    right.grid(axis="x", color=GRID, linewidth=0.8)
+    return fig

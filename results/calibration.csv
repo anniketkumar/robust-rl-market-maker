@@ -1,0 +1,42 @@
+kind,name,value
+setting,move_bp,2.492973
+setting,fills,0.648462
+setting,decay,0.509617
+setting,forecast_bp,0.269251
+setting,drift_bp,0.176988
+setting,flow,0.150858
+setting,fade,2.016067
+setting,move_flow,1.72
+filled,0.2,0.476106
+earned,0.2,-0.920087
+earned in corrected simulator,0.2,-2.250781
+filled,0.3,0.449867
+earned,0.3,-0.903194
+earned in corrected simulator,0.3,-2.195302
+filled,0.5,0.410876
+earned,0.5,-0.842605
+earned in corrected simulator,0.5,-2.063667
+filled,0.75,0.36963
+earned,0.75,-0.760083
+earned in corrected simulator,0.75,-1.88963
+filled,1.0,0.321475
+earned,1.0,-0.723094
+earned in corrected simulator,1.0,-1.734533
+filled,1.5,0.247837
+earned,1.5,-0.636444
+earned in corrected simulator,1.5,-1.398136
+filled,2.0,0.191334
+earned,2.0,-0.563224
+earned in corrected simulator,2.0,-1.046743
+filled,3.0,0.116919
+earned,3.0,-0.424085
+earned in corrected simulator,3.0,-0.297531
+filled,4.0,0.073076
+earned,4.0,-0.295898
+earned in corrected simulator,4.0,0.49751
+filled,5.0,0.047083
+earned,5.0,-0.167331
+earned in corrected simulator,5.0,1.333621
+filled,7.0,0.021608
+earned,7.0,0.090853
+earned in corrected simulator,7.0,3.104441
