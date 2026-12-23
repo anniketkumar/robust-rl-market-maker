@@ -10,6 +10,7 @@ domain randomisation, and what does it cost in normal conditions?
 policy, learns to trade on a price signal when there is one, and partly works out a hidden signal from past
 prices and trades. Trained against an opponent, it stays within about 2 points of the best possible score
 even against opponents it has never met. Training on random conditions leaves it 12 points or more behind that.
+In real crypto prices there is a small signal of the same kind, and it can be forecast on unseen days.
 
 ## The market
 
@@ -240,6 +241,42 @@ worst score may be lower than the table says. Memory here means running averages
 not tested in this experiment. Every run, with the score against each opponent, is in
 [results/opponents.csv](results/opponents.csv).
 
+## Forecasting a real market
+
+Everything above happens in a simulator, where the price signal is invented. This section looks for a real
+one. The data is every quote and trade of Solana and Bitcoin futures on Binance: 56 days, reduced to one
+row per second. Each model learns from four weeks in November 2023, and never sees the days it is scored on.
+
+The table shows how much of the price moves over the next second each forecast explains (R², in %).
+
+| | Solana, Dec 2023 | Solana, Mar 2024 | Bitcoin, Dec 2023 | Bitcoin, Mar 2024 |
+|---|---|---|---|---|
+| Imbalance only | 1.16 ± 0.21 | 1.89 ± 0.64 | 4.81 ± 1.16 | 5.75 ± 1.40 |
+| Linear, one market | 1.26 ± 0.24 | 2.04 ± 0.70 | 5.24 ± 1.35 | 5.85 ± 1.51 |
+| Linear, both markets | 1.34 ± 0.22 | **2.36 ± 0.76** | 5.57 ± 1.36 | 6.04 ± 1.54 |
+| Neural network | **1.40 ± 0.23** | 1.59 ± 0.64 | **6.44 ± 1.14** | **6.06 ± 1.39** |
+
+The ± is a 95% confidence interval across days: 14 in December and 7 in March. The neural network is the
+mean of 5 seeds. Forecasts for 5 and 10 seconds are weaker, and are in
+[results/forecast.csv](results/forecast.csv) with every single day.
+
+![Forecasts against what happened](docs/figures/forecast.png)
+
+*Left: each dot is a twentieth of the December seconds, sorted by forecast. Right: every unseen day. A bp is
+0.01% of the price.*
+
+- **There is a real signal, and it is small.** Most of it comes from one number, the imbalance: whether more
+  is waiting to be bought or sold at the best prices.
+- **The other market helps a little.** Solana is easier to forecast when Bitcoin is watched too.
+- **The neural network wins on Bitcoin, but it ages.** In December it beat the linear model on all 14 Bitcoin
+  days, and on Solana it was barely ahead. Three months later its Bitcoin lead was gone, and on Solana it
+  lost to the linear model on all 7 days.
+- **The signal is no money machine.** A typical one-second Solana forecast is 0.2 bp. An example maker fee for
+  an ordinary Binance user is 2 bp, ten times as much.
+
+The models see only the best bid and ask, not the orders behind them. The network's settings were chosen on
+a separate week between the training and test days.
+
 ## How the optimum is found
 
 In this market only the inventory and the time left matter, so the best quotes can be found by
@@ -263,12 +300,15 @@ make signal       # trains forty agents, about thirty minutes on four cores
 make memory       # trains thirty agents, about an hour on four cores (run make signal first)
 make robust       # trains fifty agents, about fifty minutes on four cores
 make opponents    # trains fifty agents and an opponent for each, about eighty minutes on four cores
+make data         # downloads about 18 GB of market data and keeps 200 MB
+make forecast     # trains and scores the forecasts, about six minutes (run make data first)
 ```
 
 ## References
 
 - Avellaneda and Stoikov (2008), *High-frequency trading in a limit order book*
 - Guéant, Lehalle and Fernandez-Tapia (2013), *Dealing with the inventory risk*
+- Cont, Kukanov and Stoikov (2014), *The price impact of order book events*
 - Schulman et al. (2017), *Proximal Policy Optimization Algorithms*
 - Cho et al. (2014), *Learning Phrase Representations using RNN Encoder-Decoder*, for the GRU
 - Pinto et al. (2017), *Robust Adversarial Reinforcement Learning*
