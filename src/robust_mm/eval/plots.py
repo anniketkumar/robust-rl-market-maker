@@ -168,3 +168,30 @@ def plot_worst_case(
     ax.legend(frameon=False)
     style_axis(ax)
     return fig
+
+
+def plot_toughness(
+    conditions: Sequence[str], scores: dict[str, list[np.ndarray]], best: float
+) -> Figure:
+    """Score against the most harmful opponent, by training condition. Small dots are seeds.
+
+    `scores` maps "no memory" and "memory" to one array of seeds for each condition.
+    """
+    fig, ax = plt.subplots(figsize=(7.5, 4.2), layout="constrained")
+    rows = np.arange(len(conditions))[::-1]
+    offsets = (0.15, -0.15)
+    for (name, seeds), color, offset in zip(
+        scores.items(), (BLUE, "#ec4647"), offsets, strict=True
+    ):
+        for row, x in zip(rows, seeds, strict=True):
+            ax.scatter(x, np.full(len(x), row + offset), s=16, color=color, alpha=0.4, linewidth=0)
+        means = [x.mean() for x in seeds]
+        ax.scatter(means, rows + offset, s=70, color=color, label=name.capitalize(), zorder=3)
+    ax.axvline(best, color=INK, linestyle="--", linewidth=1.5, label="Best possible")
+    ax.set_yticks(rows, conditions)
+    ax.set_xlabel("Score against the most harmful opponent", color=MUTED)
+    ax.legend(frameon=False, loc="lower left")
+    style_axis(ax)
+    ax.grid(axis="y", visible=False)
+    ax.grid(axis="x", color=GRID, linewidth=0.8)
+    return fig
