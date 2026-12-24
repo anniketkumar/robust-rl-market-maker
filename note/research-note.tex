@@ -1,0 +1,333 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype,amsmath,amssymb,booktabs,graphicx,xurl}
+\usepackage[a4paper,margin=1.9cm,columnsep=0.7cm]{geometry}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{xcolor}
+\usepackage[colorlinks,allcolors=blue!50!black,pdfauthor={Aniket Kumar},pdftitle={What Does an Opponent Teach a Market Maker?}]{hyperref}
+\graphicspath{{../docs/figures/}}
+\newcommand{\pushlimit}{\mu}
+
+\title{\textbf{What Does an Opponent Teach a Market Maker?}\\[2pt]
+\large Adversarial training, random conditions and real markets}
+\author{Aniket Kumar\\
+\small\url{https://github.com/anniketkumar/robust-rl-market-maker}}
+\date{Research note, December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Reinforcement learning agents for market making are trained in simulators that are wrong in ways that matter.
+Two common remedies are to randomise the simulator and to train against an adversary. We compare them in a
+market where the best policy, the most harmful attack and the best possible defence can all be computed by
+dynamic programming, so that robustness is measured against exact limits. Agents trained against an opponent
+score 39.8 against the most harmful of 13 opponents they never met, where at most 40.8 is possible. Agents
+trained on random conditions score 27.8 at best, and normal agents 10.2. The protection costs about 4.5 of 59
+points in calm markets. We then show that a simpler method does as well: an inventory penalty 20 to 40 times
+larger gives the same trade-off. Finally we fit the simulator to Solana futures and replay all agents on 21
+unseen days. Every agent loses money before fees. Adversarial training loses less than normal training on each
+of the 21 days, but modelling adverse selection within the second reduces the December loss from 40.0 to 6.7
+basis points per episode. In this setting, a better simulator is worth more than a more robust training method.
+\end{abstract}
+
+\section{Introduction}
+
+A market maker quotes a price to buy and a price to sell, and earns the difference when both sides trade. It
+loses when the price moves against the inventory it holds, or when it trades with someone who knows more.
+Reinforcement learning (RL) can learn such a policy from a simulator, but the simulator is never right. An agent
+that is optimal for a wrong market can be fragile in the real one.
+
+Two remedies are common. \emph{Domain randomisation} trains on randomly drawn conditions.
+\emph{Adversarial training} lets a second agent choose the conditions, and rewards it when the market maker
+loses \cite{pinto2017}. Spooner and Savani \cite{spooner2020} brought the second idea to market making and
+found that it dominates both fixed and randomised training. Later evidence is mixed. Yang and Xu
+\cite{yang2026} report that the same method beats randomised training on tail loss in only 9 of 19 simulated
+environments.
+
+Results like these are hard to interpret when nobody knows how well an agent \emph{could} have done, or how
+much damage an attacker \emph{could} have caused. We ask one question: \textbf{does adversarial training make a
+market maker more robust than random conditions, and what does it cost?} We answer it in four steps:
+\begin{enumerate}\setlength{\itemsep}{1pt}
+\item We work in a market where the optimum, the most harmful attack on a given policy and the best possible
+defence are computable, and measure every agent against them.
+\item We test each agent on 13 opponents that it did not train against, with and without memory.
+\item We compare adversarial training with the simplest alternative, a larger inventory penalty.
+\item We fit the simulator to real data and replay all agents on days that none of them has seen.
+\end{enumerate}
+
+\section{Related work}
+
+Avellaneda and Stoikov \cite{as2008} and Gu\'eant et al.\ \cite{glft2013} derive closed-form quotes for the market
+used here. Spooner and Savani \cite{spooner2020} train a market maker against an adversary that controls the price
+drift and the order arrival process, and report risk-averse behaviour without domain-specific penalties. Yang and
+Xu \cite{yang2026} add self-exciting order flow, price impact and a recurrent network. Teurlings
+\cite{teurlings2025} compares domain randomisation and self-play in a simulated limit order book. None of these
+three, as far as we could find, measures the distance to an exact worst case or tests the agents on real data.
+
+On fills, DeLise \cite{delise2024} shows that limit orders tend to fill as the price moves against them, and that
+models which ignore this are too optimistic. Albers et al.\ \cite{albers2025} find, in live trading of Bitcoin
+perpetuals, that the likelier a fill is, the worse the return after it. Section~\ref{sec:real} measures the same
+effect and asks what it does to trained agents.
+
+\section{Market and method}
+
+\paragraph{Market.} The mid-price follows a random walk with volatility $\sigma=2$. The market maker quotes at
+distances $\delta^b,\delta^a\ge 0$ below and above it. In a step of length $\Delta t$, each quote fills with
+probability $1-\exp(-Ae^{-k\delta}\Delta t)$, with $A=140$, $k=1.5$, $\Delta t=0.005$ and 200 steps, as in
+\cite{as2008}. With inventory $q$ after the fills, the score is
+\begin{equation}
+\mathbb{E}\Big[\textstyle\sum_t \delta_{\text{filled},t} + q_t\,\Delta S_t - \phi q_t^2\Delta t\Big],
+\quad \phi=0.2.
+\end{equation}
+Only inventory and time matter, so backward induction gives the optimal policy. Its score is 59.11.
+
+\paragraph{Agent.} We use PPO \cite{ppo2017}, written in JAX, with two hidden layers of 64 units. It sees its inventory
+and the time left, and sets a half-spread and a shift. Over five seeds its exact score is $58.96$, a gap of
+$0.15\pm0.06$ to the optimum, compared with 2.35 for Avellaneda--Stoikov. All intervals in this note are 95\%
+confidence intervals.
+
+\paragraph{Opponent.} In each step the opponent may add a price drift $u\in[-\pushlimit,\pushlimit]$ with
+$\pushlimit=10$, and tilt the orders: arrivals are multiplied by $e^{w}/\cosh w$ on one side and
+$e^{-w}/\cosh w$ on the other, with $|w|\le 0.5$. The tilt makes customers sell just before the price falls, as
+informed traders do. The opponent sees the inventory, which makes it a worst case. Its budget allows a push at
+full strength in half of the steps, so it must choose when to attack.
+
+\paragraph{Exact limits.} Against a policy that sees only inventory and time, the most harmful attack is a dynamic
+programme over time, inventory and remaining budget, in which the opponent pushes fully or not at all. Solving
+the max--min problem over quotes and attacks gives an upper limit for \emph{any} market maker: 40.76, up to the
+resolution of the quote grid.
+
+\paragraph{Training conditions.} (i)~\emph{Normal}: no push. (ii)~\emph{Random per episode}: one drift and one tilt,
+drawn uniformly within the limits and held for the episode. (iii)~\emph{Random persistent}: a new draw every 20
+steps. (iv)~\emph{Opponent}: a second PPO network trained at the same time on the negative of the market maker's
+reward. (v)~\emph{Opponent pool}: as (iv), but in half of the episodes the opponent is an earlier version of
+itself. The mean strength of the random drift equals the opponent's budget. In (ii)--(v) the limits grow from zero
+over the first half of training. All agents get the same number of updates.
+
+\section{Robustness}
+
+\begin{table}[t]
+\centering\small
+\caption{Exact calm score and score against the most harmful of 13 unseen opponents, for agents without memory.
+Means of 5 seeds.}
+\label{tab:unseen}
+\begin{tabular}{lcc}
+\toprule
+Trained on & Calm & Worst opponent \\
+\midrule
+Normal & $59.0\pm0.1$ & $10.2\pm6.9$ \\
+Random per episode & $58.6\pm0.1$ & $27.8\pm1.4$ \\
+Random persistent & $59.0\pm0.1$ & $15.2\pm2.1$ \\
+Opponent & $54.6\pm0.4$ & $\mathbf{39.8\pm0.4}$ \\
+Opponent pool & $55.5\pm0.4$ & $39.2\pm0.8$ \\
+\midrule
+Avellaneda--Stoikov & 56.8 & 33.5 \\
+GLFT & 58.5 & 12.7 \\
+Best possible & 59.1 & 40.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{A check with a known answer.} We first let the opponent only push the price, without a budget. Its best
+attack is then always to push against the inventory, and the best defence is known exactly. Under a push of
+10, agents trained against an opponent score $49.03\pm0.06$, and the best defence scores 49.25. Normal agents score
+$42.9$, and random conditions change nothing (42.7 to 42.9).
+
+\paragraph{Unseen opponents.} Table~\ref{tab:unseen} shows the full attack. Each agent faces a new opponent trained
+from scratch against it, nine opponents trained against the other agents, and three attacks planned by dynamic
+programming. Agents trained against an opponent stay within about two points of the limit. Holding one random
+push for an episode helps, but remains 12 points behind. Pushes that change every 20 steps help little.
+
+\paragraph{Weak tests hide fragility.} Against a new \emph{learned} opponent, normal agents score 17.0. The planned
+attack brings the same agents to 10.2. Judging robustness by learned attackers alone would overstate it.
+
+\paragraph{Memory does not help.} We repeated the experiment with agents that also see running averages of recent
+price moves and trades. Trained against an opponent they score $39.5\pm0.3$, the same as without memory. Trained on one
+random push per episode they fall from 27.8 to $13.3\pm9.3$. For agents with memory these numbers are upper
+bounds, because their most harmful attack cannot be computed exactly.
+
+\section{Is it just risk aversion?}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.72\textwidth]{tradeoff.png}
+\caption{Exact calm score against exact score under the worst attack. Each dot is one agent. The line is the optimal
+policy for an inventory penalty of 0.5 to 80 times the usual one.}
+\label{fig:tradeoff}
+\end{figure*}
+
+Agents trained against an opponent hold less inventory. The obvious way to get that is a larger penalty $\phi$
+during training. We train agents in normal conditions with $\phi$ multiplied by 0.25 to 40, and score them with the
+usual $\phi$.
+
+Figure~\ref{fig:tradeoff} shows that both methods reach the same frontier. With a penalty 20 times larger, agents
+score $55.8\pm0.3$ in calm markets and $39.3\pm0.2$ under attack. The opponent pool gives $55.5\pm0.4$ and
+$39.2\pm0.8$. A factor of 40 gives $53.8\pm0.4$ and $40.0\pm0.1$, close to training against a single opponent.
+
+This does not make the opponent useless. A factor of 40 is hard to guess, while the opponent finds the right amount of
+caution from a description of the danger: how hard, and how often, the market can push back. But the behaviour it
+teaches is, in this market, almost entirely a stronger dislike of inventory. We suggest that adversarial training
+for market making should always be compared with a tuned penalty, and not only with the default one.
+
+\section{Real markets}\label{sec:real}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{reality.png}
+\caption{Left: what a fill has earned one second after the quote was chosen, by distance of the quote. Right: profit
+before fees in the standard simulator and on 14 unseen days in December 2023.}
+\label{fig:reality}
+\end{figure*}
+
+\paragraph{Data.} We use every quote and trade of the SOLUSDT and BTCUSDT perpetual futures on Binance for 56 days, reduced
+to one row per second. Models learn from 1--28 November 2023, settings are checked on the following week, and
+results are reported for 6--19 December 2023 and for 18--24 March 2024.
+
+\paragraph{Signal.} A linear forecast of the next one-second move, built mainly on order book imbalance, explains
+$1.34\pm0.22$\% of the variance for Solana in December and $2.36\pm0.76$\% in March. A small neural network does
+slightly better in December (1.40\%) and worse on all seven days in March (1.59\%), so we use the linear forecast.
+Agents see it as an extra input.
+
+\paragraph{Fitted simulator.} We measure volatility, fill rates by distance, and the value of the forecast on the training
+days. The usual form $Ae^{-k\delta}$ fits well: $k=0.51$ per basis point (bp), with a rate at the mid-price of
+0.65 per second. In this simulator the near-optimal policy earns 161~bp per episode of 200 seconds.
+
+\paragraph{Replay.} Agents then trade against the recorded market. Quotes change once a second and arrive 100~ms late.
+A quote fills only if a trade goes through its price. Table~\ref{tab:real} shows that every agent loses, before
+fees.
+
+\begin{table}[t]
+\centering\small
+\caption{Profit before fees in bp for each episode of 200 seconds, trading one unit at a time. Means of 5 seeds, with
+intervals across days.}
+\label{tab:real}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrcc}
+\toprule
+Trained in & Sim. & Dec 2023 & Mar 2024 \\
+\midrule
+Standard simulator & 159 & $-40.0\pm12.5$ & $-57.0\pm33.9$ \\
+\;+ random per ep. & 156 & $-39.1\pm11.3$ & $-55.7\pm34.0$ \\
+\;+ random persist. & 158 & $-38.9\pm11.7$ & $-55.6\pm33.7$ \\
+\;+ opponent & 119 & $-32.2\pm8.3$ & $-50.5\pm33.3$ \\
+Corrected simulator & 71 & $-6.7\pm7.6$ & $-6.8\pm8.6$ \\
+Real days & 62 & $-6.3\pm9.2$ & $-5.9\pm8.7$ \\
+\midrule
+Avell.--Stoikov & 132 & $-33.5\pm8.2$ & $-54.2\pm34.1$ \\
+Optimal, $40\phi$ & 129 & $-30.6\pm7.6$ & $-48.9\pm32.0$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Why.} In the simulator, a fill at distance $\delta$ earns $\delta$ on average, because fills are independent of
+the price move in the same step. In the data, a fill close to the mid-price has lost about 0.9~bp within the
+second (Figure~\ref{fig:reality}, left). The sell order was reached \emph{because} the price was rising.
+
+\paragraph{Robust training helps a little.} Paired by day, training against an opponent loses $7.8\pm4.6$~bp less than
+normal training in December and $6.6\pm3.5$~bp less in March. It is better on all 21 days, and the mean of
+the worst 5\% of episodes improves from $-294$ to $-172$~bp in December. Random conditions improve the mean by about
+1~bp. As in the simulator, a larger penalty does the same: the optimal policy for $40\phi$ loses 30.6 and 48.9~bp.
+
+\paragraph{A better simulator helps a lot.} We add one parameter: arrivals on the ask side are multiplied by
+$e^{bz-b^2/2}$, where $z$ is the standardised price move of the same step, and on the bid side by the same term with
+$-z$. We fit $b=1.72$ to the average price move after a fill. An agent trained in this simulator loses 6.7~bp in
+December, close to the 6.3~bp of an agent trained directly on the real training days. Both learn mostly to stay
+away: they trade about 6 times per episode instead of 40,
+and an agent that never traded would lose nothing. Their bad episodes are still bad: the worst 5\% average $-221$~bp in
+December, against $-172$ for the agent trained against an opponent. The correction is crude. One parameter is too harsh near
+the mid-price and too kind far from it, and this simulator still promises a profit of 21~bp that does not appear.
+
+\paragraph{Fees.} An example maker fee of 2~bp per fill would add about 80~bp to the loss of the standard agent and
+12~bp to that of the corrected one. The typical one-second forecast for Solana is about 0.2~bp.
+
+\section{Limitations}
+
+The opponent sees the inventory and is stronger than a real one. The simulated market is simple, which is the
+price of exact answers, and the finding that a penalty replaces the opponent may not carry over to
+richer action spaces. Memory in the robustness experiments means running averages, and a recurrent network was not
+tested there. The replay ignores queue position and the agent's own effect on the market. A quote that is fixed for a
+second is slow by the standards of real market makers, and faster quotes should suffer less from adverse selection.
+The data covers one exchange and two short periods, and the replay covers one instrument.
+
+\section{Conclusion}
+
+Training against an opponent makes a market maker robust, and close to as robust as possible, where random conditions do
+not. In this market a much larger inventory penalty does the same with less machinery. On real data both help
+only a little, because the main error of the simulator is not a missing opponent but a missing link between fills
+and price moves. Adding that link in one parameter removes most of the loss. Before making an agent robust to
+everything that might be wrong with a simulator, it pays to measure what \emph{is} wrong with it.
+
+\paragraph{Reproducibility.} All code, results and tests are in the repository. Each table and figure is rebuilt by one
+command.
+
+\appendix
+\section{Training settings}
+
+\begin{table}[h]
+\centering\small
+\caption{PPO settings. The same values are used for the market maker and its opponent, in every experiment on robustness.}
+\begin{tabular}{lr}
+\toprule
+Updates & 250 \\
+Parallel episodes per update & 512 \\
+Passes over each batch, minibatches & 4, 32 \\
+Learning rate (Adam, falls to zero) & $10^{-3}$ \\
+Discount, GAE $\lambda$ & 1, 0.8 \\
+Clipping & 0.2 \\
+Value loss weight, gradient norm & 0.5, 0.5 \\
+Hidden layers (tanh) & $2\times64$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Signals and memory}
+
+Before the robustness experiments we tested whether the agent can use information. The price now follows a hidden drift
+that changes slowly, and orders lean in its direction, so that naive quotes suffer adverse selection.
+Table~\ref{tab:memory} compares agents that see the drift, agents that do not, and agents that must infer it from past
+price moves and trades. Memory recovers most of what the filter-based benchmark achieves. At medium strength simple
+running averages do slightly better than a recurrent network (GRU), and at high strength the GRU is ahead.
+
+\begin{table}[h]
+\centering\small
+\caption{Score with a hidden drift of increasing strength. Means of 5 seeds.}
+\label{tab:memory}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccc}
+\toprule
+Drift strength & 5 & 10 & 20 \\
+\midrule
+No memory & $46.5\pm0.1$ & $41.8\pm0.2$ & $35.3\pm0.2$ \\
+Running averages & $46.9\pm0.2$ & $45.3\pm0.2$ & $52.3\pm0.5$ \\
+GRU & $46.9\pm0.1$ & $44.8\pm0.2$ & $54.1\pm0.7$ \\
+Filter and solver & 47.6 & 46.4 & 60.6 \\
+Sees the drift & $52.8\pm0.2$ & $57.9\pm0.3$ & $79.1\pm1.2$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+{\small
+\begin{thebibliography}{10}\setlength{\itemsep}{1pt}
+\bibitem{as2008} M.~Avellaneda and S.~Stoikov. High-frequency trading in a limit order book. \emph{Quantitative
+Finance}, 8(3):217--224, 2008.
+\bibitem{glft2013} O.~Gu\'eant, C.-A.~Lehalle and J.~Fernandez-Tapia. Dealing with the inventory risk: a solution to the
+market making problem. \emph{Mathematics and Financial Economics}, 7(4):477--507, 2013.
+\bibitem{pinto2017} L.~Pinto, J.~Davidson, R.~Sukthankar and A.~Gupta. Robust adversarial reinforcement learning.
+\emph{ICML}, 2017.
+\bibitem{ppo2017} J.~Schulman, F.~Wolski, P.~Dhariwal, A.~Radford and O.~Klimov. Proximal policy optimization
+algorithms. arXiv:1707.06347, 2017.
+\bibitem{spooner2020} T.~Spooner and R.~Savani. Robust market making via adversarial reinforcement learning.
+\emph{IJCAI}, 2020. arXiv:2003.01820.
+\bibitem{delise2024} T.~DeLise. The negative drift of a limit order fill. arXiv:2407.16527, 2024.
+\bibitem{albers2025} J.~Albers, M.~Cucuringu, S.~Howison and A.~Y.~Shestopaloff. The market maker's dilemma: navigating
+the fill probability vs.\ post-fill returns trade-off. arXiv:2502.18625, 2025.
+\bibitem{teurlings2025} J.~Teurlings. Reinforcement learning with self-play and domain randomisation for robust market
+making. Master's thesis, TU Delft, 2025.
+\bibitem{yang2026} H.~Yang and Z.~Xu. Robust market making with Hawkes order flow and price impact via adversarial
+reinforcement learning. arXiv:2609.22785, 2026.
+\end{thebibliography}
+}
+\end{document}

@@ -1,4 +1,5 @@
-.PHONY: test lint baselines ppo signal memory robust opponents data forecast replay
+.PHONY: test lint baselines ppo signal memory robust opponents data forecast replay penalty \
+	demo note
 
 test:
 	uv run pytest
@@ -44,3 +45,16 @@ forecast:
 # thirty minutes on four cores). Run `make data` first
 replay:
 	uv run python -m robust_mm.experiments.replay
+
+# Compares an opponent with a larger inventory penalty (about twenty minutes on four cores). Run
+# `make opponents` and `make data` first
+penalty:
+	uv run python -m robust_mm.experiments.penalty
+
+# Trains two agents and animates them under attack (about four minutes)
+demo:
+	uv run python -m robust_mm.experiments.demo
+
+# Needs a LaTeX installation with latexmk
+note:
+	cd note && latexmk -pdf -interaction=nonstopmode research-note.tex && latexmk -c
